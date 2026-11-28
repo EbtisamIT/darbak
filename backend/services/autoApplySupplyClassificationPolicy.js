@@ -8,7 +8,7 @@ const TRAINING_RE = /\b(?:co[ -]?op|cooperative training|internship|summer train
 const EMAIL_RE = /[a-z0-9.!#$%&'*+/=?^_{}~-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
 const EMAIL_ACTION = /\b(?:send|email|submit|forward)\b.{0,100}\b(?:cv|résumé|resume|application|request)\b|\b(?:apply|applications?)\b.{0,55}(?:\b(?:via|by email|email|send to|sent to)\b|to:)|(?:أرسل|ارسل|إرسال|ارسال|ترسل|ترسلوا|تُرسل|إرفاق).{0,66}(?:السيرة|طلب|طلبات|التقديم)|(?:التقديم|طلبات التدريب).{0,40}(?:عبر|على البريد|إلى البريد)/i;
 const GENERAL_CONTACT = /\b(?:for inquiries|general inquiries|customer service|questions only|technical support)\b|للاستفسارات|للاستفسار|خدمة العملاء|الدعم الفني/i;
-const APPLICATION_ACTION = /^(?:apply\b|application form\b|register\b|submit\b|التقديم|تقديم|قدّم|قدم|تقدّم|سجل|سجّل|التسجيل)/i;
+const APPLICATION_ACTION = /^(?:apply\b|application form\b|register\b|registration\b|submit\b|رابط التقديم|التقديم|تقديم|قدّم|قدم|تقدّم|سجل|سجّل|التسجيل)/i;
 const ROLE_CONFLICT = /\b(?:manager|director|headhunter|trainer|recruiter)\b|مدير|مدرب|أخصائي التوظيف/i;
 const NON_SAUDI = /\b(?:United Arab Emirates|Dubai|Abu Dhabi|London|United Kingdom|United States|Canada|India|Egypt|Cairo|Qatar|Kuwait|Bahrain)\b|الإمارات|دبي|أبوظبي|مصر|القاهرة|قطر|الكويت|البحرين/i;
 const SAUDI = /\b(?:Saudi Arabia|KSA|Riyadh|Jeddah|Dammam|Dhahran|Khobar|Makkah)\b|السعودية|الرياض|جدة|الدمام|الظهران|الخبر|مكة/i;
@@ -198,6 +198,10 @@ function classifyByPolicy(record, ai, now = new Date()) {
   } else if (!sourceUrl || !OFFICIAL.has(record.sourceType) || !record.collectorSource || !channelProof ||
     ["SECONDARY_DISCOVERY", "OTHER"].includes(record.sourceRole)) {
     outcome = decision("LIKELY", "APPLICATION_EVIDENCE_INCOMPLETE", "Training evidence is present, but the source or exact application channel is not verified.");
+  } else if (record.destinationSource === "OFFICIAL_EMPLOYER_LINK" && record.sourceRole === "OFFICIAL_EMPLOYER" &&
+    record.officialApplicationSourceUrl === record.sourceUrl && record.channelType !== "EMAIL") {
+    outcome = decision("VERIFIED", "OFFICIAL_EMPLOYER_APPLICATION_LINK",
+      "The official employer source explicitly identifies this link as the application route for the Saudi training program.");
   } else {
     outcome = decision("VERIFIED", record.channelType === "EMAIL" ? "EXPLICIT_TRAINING_EMAIL" : "EXPLICIT_APPLICATION_CHANNEL",
       "An approved source explicitly documents this channel for the Saudi training program.");

@@ -414,3 +414,28 @@ test("quality canary reprocesses the four pinned IDs before discovery and shares
   assert.equal(report.reprocess.length, 4);
   assert.equal(report.queries, 8);
 });
+
+test("destination canary passes no-channel program identity to the resolver without consuming broad queries", async () => {
+  const destination = "https://example.org/careers/coop/apply/university-program";
+  const programTitle = "University Cooperative Training Program";
+  const detail = "https://example.org/careers/university-program";
+  const html = (action = "") => `<main><h1>${programTitle}</h1><p>Training in Riyadh, Saudi Arabia.</p>${action}</main>`;
+  const f = fixture({ html: html(), env: { MAX_DESTINATION_RESOLVER_QUERIES_PER_OPPORTUNITY: "3" } });
+  const result = await f.collect({ trigger: "canary", canarySlot: 5, preview: true,
+    readSource: () => ({ async read(url) {
+      return { url, text: url === detail ? html('<a href="' + destination + '">Apply now</a>') :
+        url === destination ? "<form></form>" : html(), headers: { "content-type": "text/html" } };
+    } }),
+    searchProvider: { async search(query) {
+      return query.includes('"' + programTitle + '"') ? [{ url: detail, title: programTitle }] :
+        [{ url: source.sourceUrl, title: programTitle }];
+    } },
+  });
+  assert.equal(result.status, "completed");
+  assert.equal(result.queries, 2);
+  assert.equal(result.destination.needed, 1);
+  assert.equal(result.destination.targetedQueries, 1);
+  assert.equal(result.destination.targetedSearch, 1);
+  assert.equal(result.destination.resolved, 1);
+  assert.equal(result.uniqueCandidates, 1);
+});

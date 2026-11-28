@@ -44,6 +44,8 @@ function canaryReadiness(env, runs) {
   const initial = runs.find((item) => item.canarySlot === 1);
   const retried = runs.some((item) => item.canarySlot === 2);
   const followup = runs.some((item) => item.canarySlot === 3);
+  const qualityRun = runs.find((item) => item.canarySlot === 4);
+  const destination = runs.some((item) => item.canarySlot === 5);
   const quality = runs.some((item) => item.canarySlot === 4);
   const previous = runs.find((item) => item.canarySlot === 3);
   const retryable = initial?.finishedAt && initial.metrics?.resultsFound > 0 && initial.metrics?.uniqueCandidates === 0;
@@ -56,6 +58,8 @@ function canaryReadiness(env, runs) {
   if (!quality && previous?.finishedAt && priorCanaryIds(previous).length === 4 &&
     !runs.some((item) => !item.finishedAt)) nextSlot = 4;
   if (quality) nextSlot = null;
+  if (!destination && qualityRun?.finishedAt && [4, 5, 6].includes(priorCanaryIds(qualityRun).length) &&
+    !runs.some((item) => !item.finishedAt)) nextSlot = 5;
   return {
     canaryEnabled: env.AUTO_APPLY_SUPPLY_CANARY_ENABLED === "true",
     realSendingOff: env.AUTO_APPLY_REAL_SEND_ENABLED === "false",
@@ -79,6 +83,9 @@ function candidateSummary(record) {
     geography: record.geographyStatus,
     discoverySourceUrl: record.discoverySourceUrl,
     officialApplicationSourceUrl: record.officialApplicationSourceUrl,
+    destinationSource: record.destinationSource,
+    atsProvider: record.atsProvider,
+    atsFetchStatus: record.atsFetchStatus,
     opportunity: record.opportunityTitle,
     channelType: record.channelType,
     destination: record.destinationEmail || record.applicationUrl,
@@ -98,20 +105,20 @@ function candidateSummary(record) {
 }
 
 async function canaryAudit(run) {
-  const ids = [...new Set([...(run.metrics?.candidateIds || []), ...(run.metrics?.retryCandidateIds || [])])];
+  const ids = [...new Set([...(run.metrics?.candidateIds || []), ...(run.metrics?.retryCandidateIds || []), ...(run.metrics?.observedIds || [])])];
   const records = ids.length ? await Supply.find({ _id: { $in: ids } })
-    .select("companyName employerName publisherName sourceDomain sourceRole geographyStatus discoverySourceUrl officialApplicationSourceUrl opportunityTitle channelType destinationEmail applicationUrl sourceUrl verificationStatus verificationReason cities majors fields deadline classification")
-    .limit(29).lean() : [];
-  const newIds = new Set(run.metrics?.candidateIds || []);
-  const newRecords = run.canarySlot === 4 ? records.filter((item) => newIds.has(String(item._id))) : records;
+    .select("companyName employerName publisherName sourceDomain sourceRole geographyStatus discoverySourceUrl officialApplicationSourceUrl destinationSource atsProvider atsFetchStatus opportunityTitle channelType destinationEmail applicationUrl sourceUrl verificationStatus verificationReason cities majors fields deadline classification")
+    .limit(60).lean() : [];
+  const newIds = new Set((run.canarySlot === 5 ? run.metrics?.observedIds : run.metrics?.candidateIds) || []);
+  const newRecords = [4, 5].includes(run.canarySlot) ? records.filter((item) => newIds.has(String(item._id))) : records;
   const counts = Object.fromEntries(Supply.verificationStatuses.map((status) => [status, 0]));
   for (const record of newRecords) counts[record.verificationStatus] += 1;
-  const { candidateIds, retryCandidateIds, reprocess, ...metrics } = run.metrics || {};
+  const { candidateIds, retryCandidateIds, observedIds, reprocess, ...metrics } = run.metrics || {};
   return { slot: run.canarySlot, status: run.status, startedAt: run.startedAt, finishedAt: run.finishedAt,
     metrics, recordsFound: newRecords.length, counts, samples: newRecords.map(candidateSummary),
-    ...(run.canarySlot === 4 ? { reprocessed: (reprocess || []).map(({ id, action, originalCompany }) => {
+    ...([4, 5].includes(run.canarySlot) ? { reprocessed: (reprocess || []).map(({ id, action, originalCompany, destinationResolved }) => {
       const record = records.find((item) => String(item._id) === id);
-      return { action, originalCompany, identityRepairNeeded: isIdentityRepair(record, originalCompany),
+      return { action, originalCompany, destinationResolved, identityRepairNeeded: isIdentityRepair(record, originalCompany),
         ...(record ? candidateSummary(record) : {}) };
     }) } : {}) };
 }

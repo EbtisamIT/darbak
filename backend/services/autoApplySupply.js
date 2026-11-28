@@ -104,8 +104,8 @@ function normalizeObservation(input) {
     pageTitle: string(input.pageTitle, 500), emailEvidenceText: string(input.emailEvidenceText, 1500),
     applicationEvidenceText: string(input.applicationEvidenceText, 1500), collectorSource: string(input.collectorSource),
     evidencePublishedAt: optionalDate(input.evidencePublishedAt), expiresAt: optionalDate(input.expiresAt),
-    ...Object.fromEntries(["employerName", "publisherName", "sourceDomain", "sourceRole", "geographyStatus"].filter((key) =>
-      input[key] !== undefined).map((key) => [key, input[key] == null ? null : string(input[key])])),
+    ...Object.fromEntries(["employerName", "publisherName", "sourceDomain", "sourceRole", "geographyStatus", "destinationSource", "atsProvider", "atsFetchStatus"].filter((key) =>
+      input[key] !== undefined && input[key] !== "").map((key) => [key, input[key] == null ? null : string(input[key])])),
     ...Object.fromEntries(["discoverySourceUrl", "officialApplicationSourceUrl"].filter((key) => input[key]).map((key) => [key, webUrl(input[key])])),
   };
   return { content, contentHash: hash(content), dedupeKey: hash(identity) };

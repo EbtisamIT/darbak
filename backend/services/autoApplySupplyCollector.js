@@ -18,6 +18,8 @@ const { resolveApplicationChannels, storedCanaryObservation } = require("./autoA
 const { resolveEmployer, geographyClass } = require("./autoApplySupplyResolution");
 const { classifyByPolicy } = require("./autoApplySupplyClassificationPolicy");
 
+const { resolveApplicationDestination, emptyDestinationMetrics, approvedEmployerSource } = require("./autoApplySupplyDestination");
+
 const RUN_LOCK = "auto-apply-supply";
 const RUN_BUDGET_MS = 150000;
 const LEASE_MS = 600000;
@@ -48,8 +50,8 @@ function mongoRuns(model = Run) {
     },
     latest: () => model.findOne({ trigger: { $in: ["scheduler", "admin", "cli"] } })
       .sort({ startedAt: -1 }).select("trigger status startedAt finishedAt metrics").lean(),
-    canaries: () => model.find({ trigger: "canary", canarySlot: { $in: [1, 2, 3, 4] } })
-      .sort({ canarySlot: 1 }).select("canarySlot status startedAt finishedAt metrics").limit(4).lean(),
+    canaries: () => model.find({ trigger: "canary", canarySlot: { $in: [1, 2, 3, 4, 5] } })
+      .sort({ canarySlot: 1 }).select("canarySlot status startedAt finishedAt metrics").limit(5).lean(),
   };
 }
 
@@ -126,17 +128,18 @@ async function runAutoApplySupplyDiscovery({
   runs = mongoRuns(), registry = preview ? async () => SOURCES : () => registrySources({ activeOnly: true }),
   readSource = createReader, searchProvider, ingest = ingestSupply, listRechecks = existingSupply,
   recheck = recordSupplyRecheck, listDarbak = existingDarbak, classifyBatch = classifySupplyBatch, canarySlot, retryCandidateIds = [],
-  revise = reviseCanarySupply, loadCanaryRecords = (ids) => Supply.find({ _id: { $in: ids } }).limit(4).lean(),
+  revise = reviseCanarySupply, loadCanaryRecords = (ids) => Supply.find({ _id: { $in: ids } }).limit(6).lean(),
 } = {}) {
   const startedAt = clock();
   const config = settings(env);
   const aiSettings = classifierSettings(env);
   const isCanary = trigger === "canary";
-  const quality = isCanary && canarySlot === 4;
-  const dynamic = (isCanary && [3, 4].includes(canarySlot)) || env.AUTO_APPLY_SUPPLY_DYNAMIC_DISCOVERY === "true";
+  const destinations = isCanary && canarySlot === 5;
+  const quality = isCanary && [4, 5].includes(canarySlot);
+  const dynamic = (isCanary && [3, 4, 5].includes(canarySlot)) || env.AUTO_APPLY_SUPPLY_DYNAMIC_DISCOVERY === "true";
   const end = +startedAt + (quality ? 180000 : RUN_BUDGET_MS);
-  let discoveryEnd = isCanary ? +startedAt + 90000 : end;
-  if (isCanary && ![1, 2, 3, 4].includes(canarySlot)) throw new Error("CANARY_SLOT_REQUIRED");
+  let discoveryEnd = isCanary ? +startedAt + (destinations ? 65000 : 90000) : end;
+  if (isCanary && ![1, 2, 3, 4, 5].includes(canarySlot)) throw new Error("CANARY_SLOT_REQUIRED");
   const run = preview ? null : await runs.acquire(trigger, startedAt, canarySlot);
   if (!preview && !run) return { status: "already_running" };
   const metrics = { queries: 0, resultsFound: 0, pages: 0, uniqueCandidates: 0, created: 0, updated: 0,
@@ -147,10 +150,19 @@ async function runAutoApplySupplyDiscovery({
       trainingPages: 0, snippetOnlyLeads: 0, geographyUnknown: 0,
       processedPages: 0, noProgram: 0, noSaudiEvidence: 0, employerMismatch: 0,
       outOfScopePosting: 0, relevantPrograms: 0, noChannel: 0, pageChannels: 0, ingestionFailures: 0 },
-    ...(isCanary ? { candidateIds: [], ...([3, 4].includes(canarySlot) ? { retryCandidateIds } : {}) } : {}),
+    ...(isCanary ? { candidateIds: [], ...([3, 4, 5].includes(canarySlot) ? { retryCandidateIds } : {}) } : {}),
     ...(quality ? { reprocess: [], reprocessWork: { followupLinks: 0, officialDestinations: 0 }, quality: { directPages: 0, directChannels: 0, followupPages: 0,
       followupLinks: 0, officialDestinations: 0, employersResolved: 0, employersUnresolved: 0,
       publisherMismatchesCorrected: 0, SAUDI: 0, REMOTE_SAUDI_ELIGIBLE: 0, UNKNOWN: 0, NON_SAUDI: 0 } } : {}) };
+  if (destinations) {
+    metrics.destination = emptyDestinationMetrics();
+    metrics.reprocessWork.destination = emptyDestinationMetrics();
+    metrics.observedIds = [];
+  }
+  const destinationLimit = Number(env.MAX_DESTINATION_RESOLVER_QUERIES_PER_OPPORTUNITY ?? 3);
+  const destinationKeys = new Set();
+  let remainingResolverQueries = 6;
+  let provider = searchProvider;
   const seen = new Set(), readers = new Map(), pages = new Map();
   let status = "completed", discoveredNew = 0;
   function timeRemaining() { return clock().getTime() < end; }
@@ -177,6 +189,7 @@ async function runAutoApplySupplyDiscovery({
     await canWrite();
     const result = await ingest(candidate, { now: clock(), preserveExisting: weak, createIfMissing: discoveredNew < config.maxNew });
     if (result.action === "limited") { metrics.limited += 1; return; }
+    if (destinations && result.record?._id) metrics.observedIds.push(String(result.record._id));
     if (result.isNew || result.action === "created") discoveredNew += 1;
     if (isCanary && (result.isNew || result.action === "created")) metrics.candidateIds.push(String(result.record._id));
     if (result.isNew || result.action === "created") metrics.created += 1;
@@ -242,10 +255,30 @@ async function runAutoApplySupplyDiscovery({
     if (!result.page) return [];
     metrics.stages.processedPages += 1;
     const beforePrograms = metrics.stages.relevantPrograms;
-    let candidates = extractPage(result.page, source, { jobs: result.jobs, query, diagnostics: metrics.stages, allowUnknown: dynamic, quality });
+    const programs = [];
+    let candidates = extractPage(result.page, source, { jobs: result.jobs, query, diagnostics: metrics.stages,
+      allowUnknown: dynamic, quality, onProgram: destinations ? (item) => programs.push(item) : undefined });
     const relevant = metrics.stages.relevantPrograms > beforePrograms;
     if (relevant) metrics.stages.trainingPages += 1;
-    if (quality && relevant) {
+    if (destinations && relevant) {
+      const resolved = [];
+      for (const program of programs.slice(0, 3)) {
+        if (program.geographyStatus === "NON_SAUDI") continue;
+        const identity = (program.employerName ? normalizeCompanyComparable(program.employerName) : program.sourceUrl) +
+          "|" + program.opportunityTitle.toLowerCase();
+        if (destinationKeys.has(identity)) continue;
+        destinationKeys.add(identity);
+        const sameProgram = candidates.filter((row) => row.opportunityTitle === program.opportunityTitle);
+        const channel = await resolveDestination(program, result.page, sameProgram, sources, metrics.destination);
+        if (channel) resolved.push(channel);
+      }
+      // Preserve weaker leads for review, without allowing the old direct-link
+      // parser to bypass the resolver's destination checks.
+      const keys = new Set(resolved.map(supplyDedupeKey));
+      candidates = [...resolved, ...candidates.filter((row) => (row.channelType === "EMAIL" || publicSearchUrl(row.applicationUrl)) &&
+        !keys.has(supplyDedupeKey(row))).map((row) =>
+        row.channelType === "EMAIL" ? row : { ...row, applicationEvidenceText: "" })];
+    } else if (quality && relevant) {
       const direct = candidates.filter((candidate) => classifyByPolicy(candidate, null, clock()).extraction.channelAssessment === "explicit_application");
       if (direct.length) {
         metrics.quality.directPages += 1;
@@ -284,14 +317,61 @@ async function runAutoApplySupplyDiscovery({
     });
   }
 
+  async function resolveDestination(record, page, candidates, sources, counters, pageLimit = config.maxPages) {
+    if (!record.employerName) {
+      counters.needed += 1;
+      counters.unresolved += 1;
+      return null;
+    }
+    const result = await resolveApplicationDestination({ record, page, candidates, sources,
+      read: (source, url) => readerFor(source).read(url),
+      canRead: () => discoveryTimeRemaining() && metrics.pages < pageLimit,
+      queryLimit: Number.isInteger(destinationLimit) ? Math.max(0, Math.min(3, destinationLimit)) : 3,
+      now: clock(),
+      search: provider && (async (query) => {
+        if (remainingResolverQueries <= 0) return null;
+        remainingResolverQueries -= 1;
+        try {
+          return (await searchOpportunityUrls(query, { provider, limit: 5, freshness: "py", timeout: 4500 })).results;
+        } catch (error) {
+          safeError("destination_search", error, metrics);
+          if (["SEARCH_AUTH_FAILED", "SEARCH_RATE_LIMITED"].includes(error.code)) remainingResolverQueries = 0;
+          return [];
+        }
+      }),
+      onError: (error) => safeError("destination", error, metrics),
+    });
+    for (const [key, count] of Object.entries(result.metrics)) counters[key] += count;
+    return result.channel;
+  }
+
   try {
+    if (provider === undefined) provider = configuredSearchProvider();
     const { sources, queries } = discoveryPlan(config, await registry(), startedAt);
     if (quality && !preview) {
       const priorRows = await loadCanaryRecords(retryCandidateIds);
-      if (retryCandidateIds.length !== 4 || priorRows.length !== 4 ||
+      if ((!destinations && retryCandidateIds.length !== 4) || (destinations && ![4, 5, 6].includes(retryCandidateIds.length)) ||
+        priorRows.length !== retryCandidateIds.length ||
         priorRows.some((row) => !retryCandidateIds.includes(String(row._id)))) throw new Error("CANARY_PRIOR_RECORDS_MISMATCH");
       for (const row of priorRows) {
         try {
+          if (destinations) {
+            if (row.geographyStatus === "NON_SAUDI" || !["LIKELY", "NEEDS_REVIEW"].includes(row.verificationStatus)) continue;
+            const sourceUrl = publicSearchUrl(row.sourceUrl);
+            const pageLimit = Math.min(config.maxPages, metrics.pages + 2, 9);
+            let sourcePage;
+            if (sourceUrl && metrics.pages < pageLimit && discoveryTimeRemaining()) {
+              const source = approvedEmployerSource(sourceUrl, row.employerName, sources) || dynamicSource(sourceUrl);
+              try { sourcePage = await readerFor(source).read(sourceUrl); }
+              catch (error) { safeError("reprocess_source", error, metrics); }
+            }
+            const channel = await resolveDestination(row, sourcePage, [row], sources, metrics.reprocessWork.destination, pageLimit);
+            if (channel) await canWrite();
+            const result = channel ? await revise(row, { ...channel, lastCheckedAt: clock() }, { now: clock() }) : null;
+            metrics.reprocess.push({ id: String(row._id), originalCompany: row.companyName,
+              action: result?.action || "unresolved", destinationResolved: Boolean(channel) });
+            continue;
+          }
           let input = storedCanaryObservation(row, sources);
           if (input.sourceRole === "SECONDARY_DISCOVERY" && input.geographyStatus !== "NON_SAUDI" && input.employerName) {
             const resolved = await follow({ anchorUrl: row.sourceUrl, anchorTitle: row.opportunityTitle, employer: input.employerName,
@@ -338,8 +418,7 @@ async function runAutoApplySupplyDiscovery({
       }
     }
 
-    let provider = searchProvider;
-    if (provider === undefined) provider = configuredSearchProvider();
+    if (destinations) remainingResolverQueries = 6;
     const searchResults = [];
     if (provider && config.maxPages) {
       for (const query of queries) {
@@ -434,7 +513,7 @@ async function runAutoApplySupplyDiscovery({
       try {
         await classifyBatch({ env, clock, metrics: metrics.ai, canContinue: timeRemaining,
           ...(isCanary ? {
-            candidateIds: quality ? metrics.candidateIds : [...new Set([...retryCandidateIds, ...metrics.candidateIds])],
+            candidateIds: destinations ? metrics.observedIds : quality ? metrics.candidateIds : [...new Set([...retryCandidateIds, ...metrics.candidateIds])],
             retryCandidateIds: quality ? [] : retryCandidateIds,
           } : {}),
           remainingMs: () => end - +clock(), beforeWrite: canWrite });

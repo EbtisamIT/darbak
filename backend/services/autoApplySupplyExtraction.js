@@ -105,7 +105,7 @@ function linkedChannels($, root, pageUrl) {
   return { urls, mailLinks };
 }
 
-function opportunityChannels(job, page, source, { body, urls, mailLinks, pageTitle, query, sourceType, diagnostics, allowUnknown, quality }) {
+function opportunityChannels(job, page, source, { body, urls, mailLinks, pageTitle, query, sourceType, diagnostics, allowUnknown, quality, onProgram }) {
   const skip = (reason) => {
     if (diagnostics) diagnostics[reason] += 1;
     return [];
@@ -141,6 +141,7 @@ function opportunityChannels(job, page, source, { body, urls, mailLinks, pageTit
     ...(identity ? { ...identity, geographyStatus: geo, discoverySourceUrl: sourceUrl,
       ...(["OFFICIAL_EMPLOYER", "OFFICIAL_ATS"].includes(identity.sourceRole) ? { officialApplicationSourceUrl: sourceUrl } : {}) } : {}),
   };
+  onProgram?.(common);
   const portal = secureUrl(job.applicationUrl);
   const applicationLinks = [...urls];
   if (portal && !applicationLinks.some((entry) => entry.applicationUrl === portal)) {
@@ -162,7 +163,7 @@ function opportunityChannels(job, page, source, { body, urls, mailLinks, pageTit
   });
 }
 
-function extractPage(page, source, { jobs, query, diagnostics, allowUnknown = false, quality = false } = {}) {
+function extractPage(page, source, { jobs, query, diagnostics, allowUnknown = false, quality = false, onProgram } = {}) {
   const $ = cheerio.load(page.text);
   const pageTitle = cap($("title").first().text(), 500);
   const candidates = jobs?.length ? jobs : structuredJobs(page.text, page.url, source);
@@ -189,7 +190,7 @@ function extractPage(page, source, { jobs, query, diagnostics, allowUnknown = fa
       return opportunityChannels(job, page, source, {
         body: sameDetail && visibleText && !body.includes(visibleText) ? [body, visibleText].filter(Boolean).join("\n") : body,
         urls: sameDetail ? htmlLinks.urls : [], mailLinks: sameDetail ? htmlLinks.mailLinks : [],
-        pageTitle, query, sourceType, diagnostics, allowUnknown, quality,
+        pageTitle, query, sourceType, diagnostics, allowUnknown, quality, onProgram,
       });
     });
   }
@@ -206,7 +207,7 @@ function extractPage(page, source, { jobs, query, diagnostics, allowUnknown = fa
       !/^(?:careers?|jobs?|recruitment|home)$/i.test(siteName) ? siteName : "",
     postedAt: timeField("datePosted") || $("meta[property='article:published_time']").attr("content"),
     trainingStartDate: timeField("jobStartDate"),
-  }, page, source, { body: visibleText, ...htmlLinks, pageTitle, query, sourceType, diagnostics, allowUnknown, quality });
+  }, page, source, { body: visibleText, ...htmlLinks, pageTitle, query, sourceType, diagnostics, allowUnknown, quality, onProgram });
 }
 
 function extractSearchLead(result, source, { allowUnknown = false } = {}) {

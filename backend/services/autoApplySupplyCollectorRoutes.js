@@ -89,7 +89,8 @@ function mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
         return res.status(409).json({ error: "CANARY_PREREQUISITES_NOT_MET" });
       }
       if (!state.nextSlot) return res.status(409).json({ error: "CANARY_SLOT_UNAVAILABLE" });
-      const retryCandidateIds = state.nextSlot === 4 ? priorCanaryIds(records.find((item) => item.canarySlot === 3)) :
+      const retryCandidateIds = state.nextSlot === 5 ? priorCanaryIds(records.find((item) => item.canarySlot === 4)) :
+        state.nextSlot === 4 ? priorCanaryIds(records.find((item) => item.canarySlot === 3)) :
         state.nextSlot === 3 ? (records.find((item) => item.canarySlot === 1)?.metrics?.candidateIds || []).slice(0, 1) : [];
       const result = await run({ trigger: "canary", canarySlot: state.nextSlot, env: canaryEnvironment(env, state.nextSlot), retryCandidateIds });
       const status = result.status === "already_running" ? 409 : result.status === "failed" ? 502 : 200;
