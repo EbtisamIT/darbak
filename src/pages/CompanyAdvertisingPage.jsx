@@ -14,6 +14,14 @@ const initialDraft = {
   title: "", trainingType: "", city: "", majors: "", deadline: "", description: "", applicationMethod: "website", applicationUrl: "", applicationEmail: "",
 };
 
+const priceRows = (pricing) => [
+  ...(pricing.offerCode === "launch_offer" ? [
+    ["السعر الأساسي", price(pricing.baseAmount)],
+    ["خصم الإطلاق", price(pricing.discountAmount)],
+  ] : []),
+  ["الإجمالي", price(pricing.finalAmount ?? pricing.amount)],
+];
+
 const paymentLabels = { UNPAID: "غير مدفوع", PENDING: "بانتظار التأكيد", PAID: "مدفوع" };
 
 function InfoRows({ rows }) {
@@ -81,6 +89,7 @@ export default function CompanyAdvertisingPage() {
       const { data } = await axios.post(advertisingEndpoint + "/orders", {
         receiptToken: receiptToken.current,
         packageId: selected.id,
+        expectedFinalAmount: selected.finalAmount ?? selected.amount,
         company: { name: draft.companyName, website: draft.website, logoUrl: draft.logoUrl },
         contact: { name: draft.contactName, workEmail: draft.workEmail, phone: draft.phone },
         opportunityDraft: {
@@ -94,6 +103,16 @@ export default function CompanyAdvertisingPage() {
       });
       window.location.assign(data.paymentUrl || "/for-companies/order#" + receiptToken.current);
     } catch (failure) {
+      if (failure.response?.data?.code === "ADVERTISING_PRICE_CHANGED") {
+        try {
+          const { data } = await axios.get(advertisingEndpoint + "/packages");
+          setCatalog(data);
+          setSelected(data.packages.find((plan) => plan.id === selected.id) || null);
+          receiptToken.current = null;
+        } catch {
+          // Keep the order reference and allow the next attempt to refresh the price.
+        }
+      }
       if (failure.response?.status === 400) {
         receiptToken.current = null;
         setStep("details");
@@ -114,7 +133,7 @@ export default function CompanyAdvertisingPage() {
       {receipt?.orderStatus === "PAID_PENDING_REVIEW" && <p>سيتم مراجعة تفاصيل الفرصة قبل النشر، ويمكن لفريق دربك التواصل معكم عند الحاجة إلى أي معلومات إضافية.</p>}
       {receipt && <InfoRows rows={[
         ["رقم الطلب", <bdi>{receipt.orderNumber}</bdi>], ["الباقة", receipt.package], ["الجهة", receipt.company],
-        ["الفرصة", receipt.opportunity], ["المبلغ", price(receipt.amount)], ["الدفع", paymentLabels[receipt.paymentStatus]],
+        ["الفرصة", receipt.opportunity], ...priceRows(receipt), ["الدفع", paymentLabels[receipt.paymentStatus]],
         ["المراجعة", advertisingStatus[receipt.orderStatus]],
       ]} />}
       {receipt?.orderStatus === "DRAFT" && <p>إذا تعذّر فتح الدفع، شاركونا رقم الطلب عبر <a href={supportUrl}>الدعم</a>.</p>}
@@ -141,10 +160,18 @@ export default function CompanyAdvertisingPage() {
 
     <section id="advertising-packages" aria-labelledby="advertising-packages-title">
       <h2 id="advertising-packages-title">باقات الإعلان</h2>
+      {catalog?.launchOfferEnabled && <aside className="advertising-launch-banner">
+        <strong>عرض الإطلاق ✨</strong>
+        <p>أسعار خاصة لفترة محدودة بمناسبة إطلاق خدمات الجهات في دربك.</p>
+      </aside>}
       <div className="advertising-packages">
         {catalog?.packages.map((plan) => <article key={plan.id} className={plan.featured && !plan.campaign ? "advertising-highlight" : ""}>
           <span className="advertising-icon">{plan.campaign ? <FiUsers /> : <FiTarget />}</span>
-          <h3>{plan.name}</h3><p className="advertising-price">{price(plan.amount)}</p>
+          <h3>{plan.name}</h3>
+          <p className="advertising-price">
+            {plan.offerCode === "launch_offer" && <del className="advertising-base-price">{price(plan.baseAmount)}</del>}
+            <span>{price(plan.finalAmount ?? plan.amount)}</span>
+          </p>
           <p className="advertising-duration">{plan.durationDays} يومًا من التفعيل</p>
           <ul>{plan.includes.map((item) => <li key={item}><FiCheck aria-hidden="true" />{item}</li>)}</ul>
           <button className="advertising-button" disabled={busy || Boolean(receiptToken.current)} onClick={() => choose(plan)}>اختيار {plan.name}</button>
@@ -155,7 +182,7 @@ export default function CompanyAdvertisingPage() {
 
     {selected && <section ref={form} className="advertising-form-shell">
       <h2>{step === "details" ? "بيانات الإعلان" : "مراجعة الطلب"}</h2>
-      {step === "details" && <p>{selected.name} · {price(selected.amount)} · {selected.durationDays} يومًا</p>}
+      {step === "details" && <p>{selected.name} · {price(selected.finalAmount ?? selected.amount)} · {selected.durationDays} يومًا</p>}
       {step === "details" ? <form className="advertising-form" onSubmit={(e) => {
         e.preventDefault(); setError(""); setStep("review");
         window.requestAnimationFrame(() => form.current?.scrollIntoView?.({ behavior: "smooth", block: "start" }));
@@ -190,7 +217,7 @@ export default function CompanyAdvertisingPage() {
       </form> : <>
         <InfoRows rows={[
           ["الجهة", draft.companyName], ["الفرصة", draft.title], ["الباقة", selected.name],
-          ["مدة الإعلان", selected.durationDays + " يومًا من التفعيل"], ["المبلغ النهائي", price(selected.amount)],
+          ["مدة الإعلان", selected.durationDays + " يومًا من التفعيل"], ...priceRows(selected),
           ["بريد العمل", <bdi>{draft.workEmail}</bdi>],
           ["نوع التدريب", draft.trainingType], ["المدينة", draft.city], ["التخصصات", draft.majors], ["آخر موعد للتقديم", draft.deadline],
           ["الوصف", draft.description], ["طريقة التقديم", selected.campaign ? "داخل دربك" : <bdi>{draft.applicationMethod === "email" ? draft.applicationEmail : draft.applicationUrl}</bdi>],

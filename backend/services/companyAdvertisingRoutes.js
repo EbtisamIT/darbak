@@ -1,7 +1,7 @@
 const mongoose = require("mongoose");
 const Order = require("../models/CompanyAdvertisingOrder");
 const {
-  AdvertisingError, packages, trainingTypes, tokenPattern, buildOrder, invoiceMatches,
+  AdvertisingError, advertisingCatalog, orderPricing, tokenPattern, buildOrder, invoiceMatches,
   paidInvoice, confirmPayment, activationWindow, publicReceipt, checkoutUrl,
 } = require("./companyAdvertising");
 
@@ -33,14 +33,15 @@ function limiter(limit) {
 function mountCompanyAdvertisingRoutes(app, {
   requireAdmin, createInvoice, fetchInvoice, findInvoices, frontUrl, publicApiUrl, paymentConfigured,
   publish, analytics, containsBlockedTerms, invalidateOpportunityReadCache,
-  orders = Order, transaction = (work) => mongoose.connection.transaction(work),
+  env = process.env, orders = Order, transaction = (work) => mongoose.connection.transaction(work),
 }) {
   const wrap = (fn) => async (req, res) => {
     try { await fn(req, res); }
     catch (error) {
       if (!(error instanceof AdvertisingError)) console.error("company_advertising_error", error.name, error.code || "");
       res.status(error instanceof AdvertisingError ? error.status : 503)
-        .json({ error: error instanceof AdvertisingError ? error.message : "تعذّر إكمال طلب الإعلان حاليًا. حاولوا لاحقًا." });
+        .json({ error: error instanceof AdvertisingError ? error.message : "تعذّر إكمال طلب الإعلان حاليًا. حاولوا لاحقًا.",
+          ...(error instanceof AdvertisingError && error.code ? { code: error.code } : {}) });
     }
   };
 
@@ -79,13 +80,23 @@ function mountCompanyAdvertisingRoutes(app, {
     return confirmPayment(orders, order, invoice);
   }
 
-  app.get("/api/company-advertising/packages", (_req, res) => res.json({ packages, trainingTypes }));
+  app.get("/api/company-advertising/packages", noStore, (_req, res) => res.json(advertisingCatalog(env)));
   app.post("/api/company-advertising/orders", noStore, limiter(12), wrap(async (req, res) => {
     if (!paymentConfigured()) throw new AdvertisingError(503, "الدفع غير متاح حاليًا. تواصلوا مع دربك.");
-    const draft = buildOrder(req.body);
+    const draft = buildOrder(req.body, new Date(), env);
     if ([draft.company.name, draft.opportunityDraft.title, draft.opportunityDraft.description,
       draft.opportunityDraft.city, ...draft.opportunityDraft.majors].some(containsBlockedTerms)) {
       throw new AdvertisingError(400, "تحققوا من صياغة بيانات الإعلان.");
+    }
+    const expected = req.body.expectedFinalAmount;
+    if (expected !== undefined && expected !== draft.finalAmount) {
+      const existing = await orders.findOne({ receiptToken: draft.receiptToken }).select("+paymentUrl").lean();
+      if (existing?.packageId === draft.packageId && orderPricing(existing).finalAmount === expected) {
+        const current = await refreshPayment(existing);
+        return res.json({ order: publicReceipt(current),
+          paymentUrl: current.orderStatus === "PAYMENT_PENDING" ? checkoutUrl(current.paymentUrl) : "" });
+      }
+      throw new AdvertisingError(409, "تغيّر السعر. راجعوا الإجمالي المحدّث قبل الدفع.", "ADVERTISING_PRICE_CHANGED");
     }
     await orders.init();
     let order;
@@ -100,7 +111,7 @@ function mountCompanyAdvertisingRoutes(app, {
     }
     const returnUrl = new URL("/for-companies/order#" + draft.receiptToken, frontUrl()).href;
     const invoice = await createInvoice({
-      amountHalalas: order.amount, description: order.packageSnapshot.name + " | دربك",
+      amountHalalas: orderPricing(order).finalAmount, description: order.packageSnapshot.name + " | دربك",
       callbackUrl: publicApiUrl(req) + "/api/company-advertising/payment/" + order._id,
       successUrl: returnUrl, backUrl: returnUrl,
       expiredAt: new Date(Math.min(+order.opportunityDraft.deadline, Date.now() + 86400000)).toISOString(),
@@ -147,7 +158,7 @@ function mountCompanyAdvertisingRoutes(app, {
     const page = Math.max(1, Math.min(500, Math.floor(Number(req.query.page)) || 1));
     const rows = await orders.find(filters[status]).sort({ createdAt: -1 }).skip((page - 1) * 30).limit(31)
       .select("-receiptToken -paymentUrl").lean();
-    res.json({ data: rows.slice(0, 30).map((row) => ({ ...row, orderStatus: status === "EXPIRED" ? status : row.orderStatus })),
+    res.json({ data: rows.slice(0, 30).map((row) => ({ ...row, ...orderPricing(row), orderStatus: status === "EXPIRED" ? status : row.orderStatus })),
       hasMore: rows.length > 30 });
   }));
 

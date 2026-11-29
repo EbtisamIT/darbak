@@ -14,17 +14,21 @@ function OrderRow({ order, busy, onAction, onMetrics, metrics }) {
   const [note, setNote] = useState("");
   const draft = order.opportunityDraft;
   const pending = order.orderStatus === "PAID_PENDING_REVIEW";
+  const launchOffer = order.offerCode === "launch_offer";
+  const finalAmount = order.finalAmount ?? order.amount;
   const details = [
     ["الجهة", order.company.name], ["مسؤول التواصل", order.contact.name], ["بريد العمل", order.contact.workEmail],
     ["الهاتف", order.contact.phone], ["الموقع", order.company.website], ["الشعار", order.company.logoUrl],
-    ["الباقة", order.packageSnapshot.name], ["المبلغ", (order.amount / 100) + " ريال"], ["الدفع", order.paymentStatus === "PAID" ? "مؤكد" : "غير مؤكد"],
+    ["الباقة", order.packageSnapshot.name], ["التسعير", launchOffer ? "عرض الإطلاق" : "السعر الاعتيادي"],
+    ...(launchOffer ? [["السعر الأساسي", (order.baseAmount / 100) + " ريال"], ["خصم الإطلاق", (order.discountAmount / 100) + " ريال"]] : []),
+    ["الإجمالي", (finalAmount / 100) + " ريال"], ["الدفع", order.paymentStatus === "PAID" ? "مؤكد" : "غير مؤكد"],
     ["مرجع الدفع", order.paymentId], ["تاريخ الطلب", formatDate(order.createdAt)], ["التخصصات", draft.majors.join("، ")],
     ["نوع التدريب", draft.trainingType], ["المدينة", draft.city], ["آخر موعد", formatDate(draft.deadline)],
     ["الوصف", draft.description], ["طريقة التقديم", draft.applicationMethod === "darbak" ? "داخل دربك" : draft.applicationEmail || draft.applicationUrl],
     ["انتهاء الإعلان", order.expiresAt && formatDate(order.expiresAt)], ["سبب الرفض", order.reviewNote],
   ];
   return <details style={{ borderBlockEnd: "1px solid var(--app-border)", paddingBlock: 12 }}>
-    <summary style={{ cursor: "pointer", overflowWrap: "anywhere" }}><strong>{order.company.name}</strong> · {draft.title} · {advertisingStatus[order.orderStatus]}</summary>
+    <summary style={{ cursor: "pointer", overflowWrap: "anywhere" }}><strong>{order.company.name}</strong> · {draft.title} · {advertisingStatus[order.orderStatus]}{launchOffer && " · عرض الإطلاق"}</summary>
     <dl>{details.filter(([, value]) => value).map(([label, value]) => (
       <div key={label} style={{ display: "grid", gridTemplateColumns: "minmax(95px, 23%) minmax(0, 1fr)", gap: 8, marginBottom: 7 }}>
         <dt>{label}</dt><dd style={{ margin: 0, overflowWrap: "anywhere" }}>{value}</dd>

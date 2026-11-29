@@ -6,7 +6,11 @@ const schema = new mongoose.Schema({
   contact: { name: String, workEmail: String, phone: String },
   packageId: { type: String, required: true },
   packageSnapshot: { name: String, amount: Number, durationDays: Number, featured: Boolean, campaign: Boolean },
-  amount: { type: Number, required: true }, // Halalas
+  amount: { type: Number, required: true }, // Payable amount in halalas, including for legacy orders.
+  baseAmount: Number,
+  finalAmount: Number,
+  discountAmount: Number,
+  offerCode: { type: String, enum: ["launch_offer", null] },
   currency: { type: String, enum: ["SAR"], default: "SAR" },
   opportunityDraft: {
     title: String, trainingType: String, city: String, majors: [String], deadline: Date,

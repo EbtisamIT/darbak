@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { buildOrder, publicReceipt, checkoutUrl } = require("../services/companyAdvertising");
+const { advertisingCatalog, buildOrder, publicReceipt, checkoutUrl } = require("../services/companyAdvertising");
 const { mountCompanyAdvertisingRoutes } = require("../services/companyAdvertisingRoutes");
 const { createAdvertisingPublisher } = require("../services/companyAdvertisingPublication");
 
@@ -15,7 +15,7 @@ const draft = {
     majors: ["علوم الحاسب"], deadline: "2099-12-31", description: "بيانات اختبار",
     applicationMethod: "website", applicationUrl: "https://example.com/apply" },
 };
-const received = (amount = 39900) => ({
+const received = (amount = 29900) => ({
   id: paymentId, amount, currency: "SAR", status: "paid", url: paymentUrl,
   metadata: { source: "company_advertising", darbak_advertising_order_id: id },
 });
@@ -23,6 +23,7 @@ const find = (fn) => ({ lean: async () => fn(), session() { return this; }, sele
 
 function fixture({ interrupted = false } = {}) {
   const routes = {};
+  const env = { COMPANY_AD_LAUNCH_OFFER_ENABLED: "true" };
   let record, invoice, creationCount = 0, publishes = 0, cacheClears = 0;
   const api = {
     get: (path, ...handlers) => { routes["GET " + path] = handlers; },
@@ -47,10 +48,10 @@ function fixture({ interrupted = false } = {}) {
     findOneAndUpdate: (query, change) => find(() => update(query, change)),
     updateOne: async (query, change) => ({ modifiedCount: Number(Boolean(update(query, change))) }),
   };
-  mountCompanyAdvertisingRoutes(api, { orders,
+  mountCompanyAdvertisingRoutes(api, { orders, env,
     requireAdmin: (req, res, next) => req.admin ? next() : res.sendStatus(401),
     createInvoice: async ({ amountHalalas, metadata }) => {
-      assert.equal(amountHalalas, 39900);
+      assert.equal(amountHalalas, 29900);
       assert.deepEqual(metadata, received().metadata);
       creationCount++;
       invoice = { ...received(), status: "initiated" };
@@ -70,7 +71,7 @@ function fixture({ interrupted = false } = {}) {
     },
   });
   return {
-    record: () => record, invoice(value) { invoice = value; },
+    env, record: () => record, invoice(value) { invoice = value; },
     counters: () => [creationCount, publishes, cacheClears],
     async call(key, options = {}) {
       const req = { ip: "fixture", params: { id, token: receiptToken }, ...options };
@@ -96,8 +97,12 @@ const callback = "POST /api/company-advertising/payment/:id";
 const review = "POST /api/admin/company-advertising/:id/action";
 
 test("server price and terms ignore client values; invalid method, date and URL are rejected", () => {
-  const order = buildOrder({ ...draft, amount: 1, currency: "USD", packageSnapshot: { featured: false } });
-  assert.equal(order.amount, 39900);
+  const order = buildOrder({ ...draft, amount: 1, finalAmount: 2, currency: "USD", packageSnapshot: { featured: false } }, new Date(), {});
+  assert.equal(order.amount, order.finalAmount);
+  assert.equal(order.finalAmount, 29900);
+  assert.equal(order.baseAmount, 39900);
+  assert.equal(order.discountAmount, 10000);
+  assert.equal(order.offerCode, "launch_offer");
   assert.equal(order.currency, "SAR");
   assert.equal(order.packageSnapshot.featured, true);
   assert.equal(buildOrder({ ...draft, packageId: "opportunity_ad" }).packageSnapshot.durationDays, 14);
@@ -122,14 +127,51 @@ test("one invoice per order and verified callback is idempotent without publishi
   assert.equal((await f.call(callback, { body: { id: paymentId, status: "paid" } })).code, 204);
   assert.equal(f.record().orderStatus, "PAYMENT_PENDING");
 
-  f.invoice(received(1));
-  assert.equal((await f.call(callback, { body: { id: paymentId } })).code, 409);
+  for (const wrongAmount of [1, 39900]) {
+    f.invoice(received(wrongAmount));
+    assert.equal((await f.call(callback, { body: { id: paymentId } })).code, 409);
+  }
   f.invoice(received());
   await f.call(callback, { body: { id: paymentId } });
   const paidAt = f.record().paidAt;
   await f.call(callback, { body: { id: paymentId } });
   assert.equal(f.record().paidAt, paidAt);
   assert.equal(f.record().orderStatus, "PAID_PENDING_REVIEW");
+  assert.deepEqual(f.counters(), [1, 0, 0]);
+});
+
+test("catalog switches all three prices and preserves legacy receipt totals", () => {
+  const rows = (env) => advertisingCatalog(env).packages.map(({ baseAmount, finalAmount, discountAmount }) =>
+    [baseAmount, finalAmount, discountAmount]);
+  assert.deepEqual(rows({}), [[19900, 14900, 5000], [39900, 29900, 10000], [79900, 59900, 20000]]);
+  const disabled = { COMPANY_AD_LAUNCH_OFFER_ENABLED: "false" };
+  assert.equal(advertisingCatalog(disabled).launchOfferEnabled, false);
+  assert.deepEqual(rows(disabled), [[19900, 19900, 0], [39900, 39900, 0], [79900, 79900, 0]]);
+  const order = buildOrder(draft, new Date(), disabled);
+  assert.equal(order.amount, 39900);
+  assert.equal(order.offerCode, null);
+  const legacy = { ...order, _id: id, finalAmount: undefined, baseAmount: undefined, discountAmount: undefined };
+  assert.equal(publicReceipt(legacy).finalAmount, 39900);
+  assert.equal(publicReceipt(legacy).discountAmount, 0);
+});
+
+test("stale review never changes the charged amount and issued invoices retain their pricing", async () => {
+  const f = fixture();
+  const changed = await f.call(create, { body: { ...draft, expectedFinalAmount: 1 } });
+  assert.equal(changed.code, 409);
+  assert.equal(changed.data.code, "ADVERTISING_PRICE_CHANGED");
+  assert.deepEqual(f.counters(), [0, 0, 0]);
+  const reviewed = { ...draft, expectedFinalAmount: 29900 };
+  assert.equal((await f.call(create, { body: reviewed })).code, 201);
+  f.env.COMPANY_AD_LAUNCH_OFFER_ENABLED = "false";
+  const retry = await f.call(create, { body: reviewed });
+  assert.equal(retry.data.order.finalAmount, 29900);
+  assert.equal(retry.data.order.baseAmount, 39900);
+  assert.equal(retry.data.order.offerCode, "launch_offer");
+  f.invoice(received());
+  await f.call(callback, { body: { id: paymentId } });
+  assert.equal(f.record().paymentStatus, "PAID");
+  assert.equal(f.record().amount, 29900);
   assert.deepEqual(f.counters(), [1, 0, 0]);
 });
 

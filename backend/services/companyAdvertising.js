@@ -7,9 +7,9 @@ const standard = [
 ];
 const featured = [...standard, "شارة إعلان مميز", "أولوية داخل النتائج المطابقة للتخصص والمدينة"];
 const packages = [
-  { id: "opportunity_ad", name: "إعلان فرصة", amount: 19900, durationDays: 14, featured: false, campaign: false, includes: standard },
-  { id: "featured_opportunity", name: "إعلان مميز", amount: 39900, durationDays: 30, featured: true, campaign: false, includes: featured },
-  { id: "application_campaign", name: "حملة استقبال طلبات", amount: 79900, durationDays: 30, featured: true, campaign: true,
+  { id: "opportunity_ad", name: "إعلان فرصة", baseAmount: 19900, launchAmount: 14900, durationDays: 14, featured: false, campaign: false, includes: standard },
+  { id: "featured_opportunity", name: "إعلان مميز", baseAmount: 39900, launchAmount: 29900, durationDays: 30, featured: true, campaign: false, includes: featured },
+  { id: "application_campaign", name: "حملة استقبال طلبات", baseAmount: 79900, launchAmount: 59900, durationDays: 30, featured: true, campaign: true,
     includes: [...featured, "صفحة تقديم داخل دربك وبوابة الجهة", "ملخص الطلبات وتحديث الحالات وتصدير CSV"] },
 ];
 const trainingTypes = ["تدريب تعاوني", "تدريب صيفي", "تدريب عملي", "برنامج تدريب"];
@@ -17,10 +17,30 @@ const tokenPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0
 const providerIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 class AdvertisingError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code) {
     super(message);
     this.status = status;
+    this.code = code;
   }
+}
+
+function advertisingCatalog(env = process.env) {
+  const launchOfferEnabled = (env.COMPANY_AD_LAUNCH_OFFER_ENABLED ?? "true") === "true";
+  return {
+    launchOfferEnabled,
+    trainingTypes,
+    packages: packages.map(({ baseAmount, launchAmount, ...plan }) => {
+      const finalAmount = launchOfferEnabled ? launchAmount : baseAmount;
+      return { ...plan, amount: finalAmount, baseAmount, finalAmount, discountAmount: baseAmount - finalAmount,
+        offerCode: launchOfferEnabled ? "launch_offer" : null };
+    }),
+  };
+}
+
+function orderPricing(order) {
+  const finalAmount = order.finalAmount ?? order.amount;
+  return { baseAmount: order.baseAmount ?? finalAmount, finalAmount, discountAmount: order.discountAmount ?? 0,
+    offerCode: order.offerCode ?? null };
 }
 
 const requiredText = (max) => z.string().trim().min(1).max(max);
@@ -38,6 +58,7 @@ const optionalUrl = optionalText(500).refine((value) => !value || isHttpsUrl(val
 const orderInput = z.object({
   receiptToken: z.string().regex(tokenPattern).transform((token) => token.toLowerCase()),
   packageId: z.string(),
+  expectedFinalAmount: z.number().int().positive().optional(),
   company: z.object({ name: requiredText(180), website: optionalUrl, logoUrl: optionalUrl }),
   contact: z.object({
     name: requiredText(160), workEmail: z.string().trim().max(160).email().transform((value) => value.toLowerCase()),
@@ -54,11 +75,11 @@ const orderInput = z.object({
   }),
 });
 
-function buildOrder(input, now = new Date()) {
+function buildOrder(input, now = new Date(), env = process.env) {
   const parsed = orderInput.safeParse(input);
   if (!parsed.success) throw new AdvertisingError(400, "تحققوا من الحقول المطلوبة والروابط والبريد الإلكتروني.");
-  const { packageId, opportunityDraft, ...details } = parsed.data;
-  const plan = packages.find((item) => item.id === packageId);
+  const { packageId, opportunityDraft, company, contact, receiptToken } = parsed.data;
+  const plan = advertisingCatalog(env).packages.find((item) => item.id === packageId);
   if (!plan) throw new AdvertisingError(400, "اختاروا باقة إعلانية متاحة.");
   const { applicationMethod, applicationUrl, applicationEmail } = opportunityDraft;
   if ((applicationMethod === "darbak") !== plan.campaign ||
@@ -71,7 +92,8 @@ function buildOrder(input, now = new Date()) {
     throw new AdvertisingError(400, "اختاروا موعدًا نهائيًا صالحًا في المستقبل.");
   }
   const { name, amount, durationDays, featured: isFeatured, campaign } = plan;
-  return { ...details, packageId, packageSnapshot: { name, amount, durationDays, featured: isFeatured, campaign },
+  return { company, contact, receiptToken, packageId, ...orderPricing(plan),
+    packageSnapshot: { name, amount, durationDays, featured: isFeatured, campaign },
     amount, currency: "SAR", opportunityDraft: { ...opportunityDraft, deadline,
       applicationUrl: applicationMethod === "website" ? applicationUrl : "",
       applicationEmail: applicationMethod === "email" ? applicationEmail.toLowerCase() : "" } };
@@ -79,7 +101,7 @@ function buildOrder(input, now = new Date()) {
 
 function invoiceMatches(order, invoice) {
   return Boolean(providerIdPattern.test(invoice?.id || "") && (!order.paymentId || order.paymentId === invoice.id) &&
-    invoice.amount === order.amount && invoice.currency === order.currency &&
+    invoice.amount === orderPricing(order).finalAmount && invoice.currency === order.currency &&
     invoice.metadata?.darbak_advertising_order_id === String(order._id) &&
     invoice.metadata?.source === "company_advertising");
 }
@@ -111,7 +133,8 @@ function publicReceipt(order) {
   return {
     orderNumber: String(order._id).toUpperCase(),
     package: order.packageSnapshot.name,
-    amount: order.amount,
+    ...orderPricing(order),
+    amount: orderPricing(order).finalAmount,
     company: order.company.name,
     opportunity: order.opportunityDraft.title,
     paymentStatus: order.paymentStatus,
@@ -132,5 +155,5 @@ function checkoutUrl(value) {
   }
 }
 
-module.exports = { AdvertisingError, packages, trainingTypes, tokenPattern, buildOrder, invoiceMatches, paidInvoice,
+module.exports = { AdvertisingError, advertisingCatalog, orderPricing, tokenPattern, buildOrder, invoiceMatches, paidInvoice,
   confirmPayment, activationWindow, publicReceipt, checkoutUrl };

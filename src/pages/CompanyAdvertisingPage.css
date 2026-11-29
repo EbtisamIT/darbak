@@ -70,3 +70,13 @@
   .advertising-hero, .advertising-packages, .advertising-form fieldset { grid-template-columns: minmax(0, 1fr); }
   .advertising-hero-icon { display: none; }
 }
+
+.advertising-launch-banner {
+  margin-bottom: 16px; padding: 13px 17px; border-radius: 12px;
+  border: 1px solid var(--ad-border);
+  background: color-mix(in srgb, var(--ad-accent) 8%, transparent);
+}
+.advertising-launch-banner strong { color: var(--ad-accent); }
+.advertising-launch-banner p { margin: 3px 0 0; }
+.advertising-packages .advertising-price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.advertising-base-price { color: var(--ad-muted); font-size: 15px; font-weight: 600; }
