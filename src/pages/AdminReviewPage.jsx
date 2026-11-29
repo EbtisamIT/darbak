@@ -1,3 +1,4 @@
+import CompanyAdvertisingAdmin from "../components/CompanyAdvertisingAdmin";
 import React, { useEffect, useState } from "react";
 import axios from "axios";
 import API_BASE_URL from "../config/api";
@@ -4755,6 +4756,7 @@ export default function AdminReviewPage() {
           <option value="suggestions">الاقتراحات</option>
           <option value="contactMessages">رسائل التواصل</option>
           <option value="companies">دليل الشركات</option>
+          <option value="companyAdvertising">إعلانات الشركات</option>
           <option value="companyCampaigns">برامج التقديم للجهات</option>
           <option value="companyRequests">طلبات نشر برامج الجهات</option>
           <option value="companyApplications">طلبات التقديم</option>
@@ -4766,7 +4768,7 @@ export default function AdminReviewPage() {
           <option value="analytics">التحليلات</option>
         </select>
 
-        {adminView === "opportunityInbox" || adminView === "analytics" ? null : adminView === "users" ? (
+        {["opportunityInbox", "analytics", "companyAdvertising"].includes(adminView) ? null : adminView === "users" ? (
           <>
             <select
               value={userStatus}
@@ -6269,6 +6271,8 @@ export default function AdminReviewPage() {
             </div>
           )}
         </div>
+      ) : adminView === "companyAdvertising" ? (
+        <CompanyAdvertisingAdmin password={password} cardStyle={cardStyle} />
       ) : adminView === "companyApplications" ? (
         <div style={{ display: "grid", gap: "12px" }}>
           <section style={cardStyle}>

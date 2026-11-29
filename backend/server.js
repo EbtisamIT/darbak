@@ -223,7 +223,7 @@ let lastCompanyProgramSyncAt = 0;
 const EXPERIENCE_PUBLIC_FIELDS =
   "organizationName city howApplied duration trainingYear wasHired hadReward rewardAmount trainingEnvironment benefitedFromTraining wouldRecommend trainingMode ambassadorConsent ambassadorLinkedInUrl ambassadorProfileImageUrl ambassadorDisplayName featuredAmbassadorLogoUrl featuredAmbassadorCardTitle featuredAmbassadorCardSummary featuredAmbassadorCardTags featuredAmbassador featuredAmbassadorAt featuredAmbassadorUntil starRating ratings title sourceType status reviewedAt majorCategory major createdAt updatedAt";
 const OPPORTUNITY_PUBLIC_FIELDS =
-  "organizationName title city cities majorCategories specialties trainingEnvironment targetAudience trainingMode hasReward applicationMethod isDarbakApplication companyApplicationCampaignId logoUrl deadline status sourceType featured createdAt updatedAt";
+  "organizationName title city cities majorCategories specialties trainingEnvironment targetAudience trainingMode hasReward applicationMethod isDarbakApplication companyApplicationCampaignId logoUrl deadline status sourceType featured isSponsored sponsorshipPackage sponsoredFrom sponsoredUntil createdAt updatedAt";
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 const SUBSCRIPTION_PRICE_SAR = Number(process.env.SUBSCRIPTION_PRICE_SAR || 5.99);
 const SUBSCRIPTION_DURATION_DAYS = Number(
@@ -1750,6 +1750,8 @@ const createMoyasarInvoice = async ({
   callbackUrl,
   successUrl,
   backUrl,
+  expiredAt,
+  signal,
   metadata,
 }) => {
   const body = {
@@ -1759,11 +1761,13 @@ const createMoyasarInvoice = async ({
     callback_url: callbackUrl,
     success_url: successUrl,
     back_url: backUrl || successUrl,
+    ...(expiredAt ? { expired_at: expiredAt } : {}),
     ...(metadata ? { metadata } : {}),
   };
 
   return callMoyasar("/invoices", {
     method: "POST",
+    ...(signal ? { signal } : {}),
     headers: {
       "Content-Type": "application/json",
     },
@@ -1771,8 +1775,8 @@ const createMoyasarInvoice = async ({
   });
 };
 
-const getMoyasarInvoice = async (invoiceId) =>
-  callMoyasar(`/invoices/${encodeURIComponent(invoiceId)}`);
+const getMoyasarInvoice = async (invoiceId, options = {}) =>
+  callMoyasar(`/invoices/${encodeURIComponent(invoiceId)}`, options);
 
 const getMoyasarPayment = async (paymentId) =>
   callMoyasar(`/payments/${encodeURIComponent(paymentId)}`);
@@ -2005,6 +2009,8 @@ const isClosedByDeadline = (deadline) => {
   deadlineDate.setHours(23, 59, 59, 999);
   return deadlineDate < new Date();
 };
+
+const advertisingVisibility = (now = new Date()) => ({ $nor: [{ isSponsored: true, sponsoredUntil: { $lte: now } }] });
 
 const getExpiredOpportunityCutoff = () => {
   const cutoff = new Date();
@@ -2628,6 +2634,7 @@ const sanitizeCompanyApplicationCampaignPayload = (body = {}) => {
 
 const isCompanyApplicationCampaignOpen = (campaign = {}) => {
   if ((campaign.status || "draft") !== "open") return false;
+  if (campaign.advertisingEndsAt && +new Date(campaign.advertisingEndsAt) <= Date.now()) return false;
   if (!campaign.applicationDeadline) return true;
 
   const deadlineDate = new Date(campaign.applicationDeadline);
@@ -2796,7 +2803,7 @@ const getVerifiedCompanyDirectoryCounts = async (companies = []) => {
     InterviewQuestion.find({ companyId: { $in: companyIds }, status: "approved" })
       .select("companyId organizationName city major majorCategory questions createdAt")
       .lean(),
-    Opportunity.find({ companyId: { $in: companyIds }, ...buildRealOpportunityFilter() })
+    Opportunity.find({ companyId: { $in: companyIds }, ...buildRealOpportunityFilter(), ...advertisingVisibility() })
       .select("companyId organizationName status")
       .lean(),
   ]);
@@ -3229,7 +3236,7 @@ app.get('/api/companies/:slug/content', async (req, res) => {
         .sort({ createdAt: -1 })
         .limit(400)
         .lean(),
-      Opportunity.find(buildRealOpportunityFilter(companyContentFilter))
+      Opportunity.find({ $and: [buildRealOpportunityFilter(companyContentFilter), advertisingVisibility()] })
         .select(`${OPPORTUNITY_PUBLIC_FIELDS} applicationUrl note keywords`)
         .sort({ featured: -1, createdAt: -1 })
         .limit(60)
@@ -3607,7 +3614,7 @@ const buildCompanyApplicationCampaignForApplication = (campaign = {}) => {
   };
 };
 
-const hydrateDarbakOpportunityFromCampaign = async (payload = {}) => {
+const hydrateDarbakOpportunityFromCampaign = async (payload = {}, existingCampaign) => {
   if (!payload.isDarbakApplication) {
     return {
       ...payload,
@@ -3621,9 +3628,7 @@ const hydrateDarbakOpportunityFromCampaign = async (payload = {}) => {
     throw error;
   }
 
-  const campaign = await CompanyApplicationCampaign.findById(
-    payload.companyApplicationCampaignId
-  ).lean();
+  const campaign = existingCampaign || await CompanyApplicationCampaign.findById(payload.companyApplicationCampaignId).lean();
 
   if (!campaign || campaign.status === "archived") {
     const error = new Error("برنامج التقديم المختار غير متاح.");
@@ -3658,7 +3663,7 @@ const hydrateDarbakOpportunityFromCampaign = async (payload = {}) => {
       ? "expired"
       : "draft",
     sourceType: "admin",
-    featured: true,
+    featured: !campaign.advertisingOrderId,
     isDarbakApplication: true,
     companyApplicationCampaignId: serialized.id,
   };
@@ -3707,7 +3712,7 @@ const syncOpenCompanyProgramsToOpportunities = async () => {
   if (now - lastCompanyProgramSyncAt < COMPANY_PROGRAM_SYNC_INTERVAL_MS) return;
   lastCompanyProgramSyncAt = now;
   const campaigns = await CompanyApplicationCampaign.find({ status: "open" })
-    .select("_id status applicationDeadline")
+    .select("_id status applicationDeadline advertisingEndsAt")
     .limit(300)
     .lean();
 
@@ -4574,6 +4579,9 @@ const activateMoyasarSubscriptionFromInvoiceId = async ({
   }
 
   const invoice = await getMoyasarInvoice(invoiceId);
+  if (invoice.metadata?.source === "company_advertising") {
+    return { ok: true, ignored: true, status: "company_advertising" };
+  }
   const status = invoice.status || "";
 
   if (status !== "paid") {
@@ -17183,7 +17191,7 @@ app.get('/api/opportunities', async (req, res) => {
     ).trim();
     const search = (req.query.search || req.query.q || "").toString().trim().slice(0, 160);
 
-    const andFilters = [{ status: { $in: ["active", "expired"] } }];
+    const andFilters = [{ status: { $in: ["active", "expired"] } }, advertisingVisibility()];
 
     if (major || majorCategories.length > 0) {
       andFilters.push({
@@ -17304,6 +17312,7 @@ app.get('/api/opportunities/weekly-highlight', async (req, res) => {
 
     const filter = {
       status: "active",
+      ...advertisingVisibility(),
       createdAt: { $gte: startOfWeek },
     };
     const [count, recentOpportunities] = await Promise.all([
@@ -17358,6 +17367,7 @@ app.get('/api/opportunities/:id', async (req, res) => {
 
     const opportunity = await Opportunity.findOne({
       _id: req.params.id,
+      ...advertisingVisibility(),
       status: { $in: ["active", "expired"] },
     }).lean();
 
@@ -18360,6 +18370,15 @@ app.get('/api/company-portal/:companySlug/program/:programId', async (req, res) 
     }
     if (program?.companyId?.toString() !== company._id.toString()) program = null;
     if (!program) return res.status(404).json({ error: "البرنامج غير موجود." });
+    let advertisingMetrics;
+    if (program.advertisingOrderId) {
+      try {
+        const adOrder = await require("./models/CompanyAdvertisingOrder").findOne({
+          _id: program.advertisingOrderId, companyId: company._id, campaignId: program._id, orderStatus: "ACTIVE",
+        }).select("opportunityId campaignId activatedAt expiresAt").lean();
+        if (adOrder?.opportunityId) advertisingMetrics = await getCompanyAdvertisingMetrics(adOrder);
+      } catch { /* A metrics read must not affect applicant access. */ }
+    }
     const applicationCount = await CompanyApplication.countDocuments({ campaignId: program._id.toString(), isDemo: { $ne: true } });
     const lastApplicants = await CompanyApplication.find({ campaignId: program._id.toString(), isDemo: { $ne: true } })
       .sort({ submittedAt: -1 })
@@ -18373,6 +18392,7 @@ app.get('/api/company-portal/:companySlug/program/:programId', async (req, res) 
         applicationCount,
         includeShareUrl: true,
       }),
+      ...(advertisingMetrics ? { advertisingMetrics } : {}),
       lastApplicants: lastApplicants.map((item) => ({
         fullName: item.fullName,
         major: item.major,
@@ -20199,6 +20219,49 @@ const invalidateOpportunityReadCache = () => {
     if (key.startsWith("opportunities") || key.startsWith("home-stats") || key.startsWith("company")) readCache.delete(key);
   }
 };
+
+async function getCompanyAdvertisingMetrics(order) {
+  const [events, applications] = await Promise.all([
+    AnalyticsEvent.aggregate([
+      { $match: {
+        eventName: { $in: ["advertising_impression", "opportunity_detail_viewed", "opportunity_apply_clicked"] },
+        "metadata.opportunityId": String(order.opportunityId),
+        createdAt: { $gte: order.activatedAt, $lt: order.expiresAt },
+      } },
+      { $group: { _id: "$eventName", count: { $sum: 1 } } },
+    ]),
+    order.campaignId ? CompanyApplication.countDocuments({
+      campaignId: String(order.campaignId), isDemo: { $ne: true },
+      createdAt: { $gte: order.activatedAt, $lt: order.expiresAt },
+    }) : null,
+  ]);
+  const counts = Object.fromEntries(events.map((row) => [row._id, row.count]));
+  return { impressions: counts.advertising_impression || 0, opens: counts.opportunity_detail_viewed || 0,
+    applyClicks: counts.opportunity_apply_clicked || 0, applications };
+}
+
+require("./services/companyAdvertisingRoutes").mountCompanyAdvertisingRoutes(app, {
+  requireAdmin,
+  createInvoice: (payload) => createMoyasarInvoice({ ...payload, signal: AbortSignal.timeout(12000) }),
+  fetchInvoice: (id) => getMoyasarInvoice(id, { signal: AbortSignal.timeout(8000) }),
+  async findInvoices(orderId) {
+    const query = new URLSearchParams({ "metadata[darbak_advertising_order_id]": orderId });
+    const result = await callMoyasar("/invoices?" + query.toString(), { signal: AbortSignal.timeout(8000) });
+    return result.invoices;
+  },
+  frontUrl: getFrontendUrl,
+  publicApiUrl: (req) => API_PUBLIC_URL ? API_PUBLIC_URL.replace(/\/$/, "") :
+    process.env.NODE_ENV === "production" ? "https://api.darbak.space" : getPublicApiUrl(req),
+  paymentConfigured: () => Boolean(MOYASAR_SECRET_KEY),
+  containsBlockedTerms, invalidateOpportunityReadCache,
+  publish: require("./services/companyAdvertisingPublication").createAdvertisingPublisher({
+    Company, Campaign: CompanyApplicationCampaign, Opportunity,
+    normalizeSlug: normalizeCompanyApplicationSlug, matchesCompany: companyAliasesMatchName,
+    createPortalToken: createCompanyPortalAccessToken, createShareToken: createCompanyApplicationShareToken,
+    hydrateOpportunity: hydrateDarbakOpportunityFromCampaign, frontUrl: getFrontendUrl,
+  }),
+  analytics: getCompanyAdvertisingMetrics,
+});
 
 const opportunityAutopilot = createOpportunityAutopilot({
   sanitizeOpportunityPayload,

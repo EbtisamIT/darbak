@@ -87,3 +87,16 @@ test("open, newest, then stable id break equal-score ties", () => {
 test("without a major or city, backend ordering is untouched", () => {
   expect(rankOpportunitiesForPersonalization(fixtures)).toEqual(fixtures);
 });
+
+test("paid priority applies only to equally ranked eligible results during the sponsorship window", () => {
+  const organic = { _id: "organic", city: "الخبر", specialties: ["تقنية المعلومات"], createdAt: "2026-10-07" };
+  const promoted = { ...organic, _id: "ad", createdAt: "2026-10-06", isSponsored: true, sponsorshipPackage: "featured_opportunity",
+    sponsoredFrom: "2026-10-01", sponsoredUntil: "2026-10-09" };
+  const ranked = (ad, options = context) => rankOpportunitiesForPersonalization([organic, ad], options).map((row) => row._id);
+  expect(ranked(promoted)).toEqual(["ad", "organic"]);
+  expect(ranked({ ...promoted, city: "الرياض" })).toEqual(["organic", "ad"]);
+  expect(ranked({ ...promoted, specialties: ["المحاسبة"] })).toEqual(["organic", "ad"]);
+  expect(ranked(promoted, { ...context, now: Date.parse("2026-10-09") })).toEqual(["organic", "ad"]);
+  expect(ranked({ ...promoted, sponsorshipPackage: "opportunity_ad" })).toEqual(["organic", "ad"]);
+  expect(ranked(promoted, {})).toEqual(["organic", "ad"]);
+});

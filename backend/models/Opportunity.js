@@ -117,6 +117,11 @@ const opportunitySchema = new mongoose.Schema(
       default: "",
       trim: true,
     },
+    advertisingOrderId: { type: mongoose.Schema.Types.ObjectId, select: false },
+    isSponsored: Boolean,
+    sponsorshipPackage: String,
+    sponsoredFrom: Date,
+    sponsoredUntil: Date,
     featured: {
       type: Boolean,
       default: false,
@@ -142,6 +147,8 @@ const opportunitySchema = new mongoose.Schema(
 opportunitySchema.index({ status: 1, featured: -1, createdAt: -1 });
 opportunitySchema.index({ automationKey: 1 }, { unique: true, partialFilterExpression: { automationKey: { $type: "string" } } });
 opportunitySchema.index({ status: 1, deadline: 1 });
+opportunitySchema.index({ advertisingOrderId: 1 }, { unique: true, sparse: true });
+opportunitySchema.index({ isSponsored: 1, sponsoredUntil: 1 });
 opportunitySchema.index({ status: 1, city: 1, createdAt: -1 });
 opportunitySchema.index({ status: 1, cities: 1, createdAt: -1 });
 opportunitySchema.index({ status: 1, specialties: 1, createdAt: -1 });

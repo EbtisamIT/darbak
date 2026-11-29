@@ -131,6 +131,8 @@ const companyApplicationCampaignSchema = new mongoose.Schema(
       default: "draft",
       index: true,
     },
+    advertisingOrderId: { type: mongoose.Schema.Types.ObjectId, unique: true, sparse: true },
+    advertisingEndsAt: Date,
     allowDuplicateApplications: {
       type: Boolean,
       default: false,

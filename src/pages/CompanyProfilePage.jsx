@@ -1,3 +1,5 @@
+import OpportunityAdvertisingImpression from "../components/OpportunityAdvertisingImpression";
+import { advertisementLabel } from "../utils/companyAdvertising";
 import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -177,12 +179,13 @@ function OpportunityCard({ opportunity, logoUrl, onOpen, company }) {
         if (event.key === "Enter") { onOpen?.("opportunity", opportunity._id || opportunity.id); navigate(getOpportunityPath(opportunity)); }
       }}
     >
+      {advertisementLabel(opportunity) && <OpportunityAdvertisingImpression opportunity={opportunity} />}
       <div className="company-opportunity-heading">
         <span className="company-opportunity-mini-logo" aria-hidden="true">
           {logoUrl ? <img src={logoUrl} alt="" /> : "أ"}
         </span>
         <span className={isClosed ? "company-status is-closed" : "company-status"}>
-          {isClosed ? "مغلق" : "مفتوح"}
+          {isClosed ? "مغلق" : advertisementLabel(opportunity) || "مفتوح"}
         </span>
       </div>
       <h3>{opportunity.title || "فرصة تدريب"}</h3>

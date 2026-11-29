@@ -1,3 +1,4 @@
+import { isFeaturedAdvertisement } from "./companyAdvertising";
 import {
   classifyLocationMatch,
   classifyMajorMatch,
@@ -75,6 +76,11 @@ const isOpen = (opportunity, now) =>
 const getPublishedAt = (opportunity) =>
   new Date(opportunity.publishedAt || opportunity.createdAt || 0).getTime() || 0;
 
+const paidPriority = ({ opportunity, personalization }, context, now) =>
+  Number(isOpen(opportunity, now) && isFeaturedAdvertisement(opportunity, now) &&
+    (!context.specialty || personalization.majorMatch === "EXACT") &&
+    (!context.city || personalization.locationMatch === "EXACT_CITY"));
+
 export const rankOpportunitiesForPersonalization = (opportunities = [], context = {}) => {
   if (!context.specialty && !context.city) return opportunities;
   const now = context.now || Date.now();
@@ -88,6 +94,7 @@ export const rankOpportunitiesForPersonalization = (opportunities = [], context 
       first.personalization.tier - second.personalization.tier ||
       second.personalization.score - first.personalization.score ||
       Number(isOpen(second.opportunity, now)) - Number(isOpen(first.opportunity, now)) ||
+      paidPriority(second, context, now) - paidPriority(first, context, now) ||
       getPublishedAt(second.opportunity) - getPublishedAt(first.opportunity) ||
       String(first.opportunity._id || first.opportunity.id || "")
         .localeCompare(String(second.opportunity._id || second.opportunity.id || "")) ||

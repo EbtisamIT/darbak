@@ -49,6 +49,7 @@ const PortfolioPage = lazy(() => import("./pages/PortfolioPage"));
 const PortfolioBuilderPage = lazy(() => import("./pages/PortfolioBuilderPage"));
 const CompanyApplyPage = lazy(() => import("./pages/CompanyApplyPage"));
 const CompanyApplicationsSharePage = lazy(() => import("./pages/CompanyApplicationsSharePage"));
+const CompanyAdvertisingPage = lazy(() => import("./pages/CompanyAdvertisingPage"));
 const CompanyPortalPage = lazy(() => import("./pages/CompanyPortalPage"));
 const CompanyProgramOverviewPage = lazy(() => import("./pages/CompanyProgramOverviewPage"));
 const CompaniesPage = lazy(() => import("./pages/CompaniesPage"));
@@ -1387,6 +1388,8 @@ function AppLayout({ theme, setTheme }) {
               <Route path="/my-resume/versions/:versionId" element={<MyResumePage />} />
               <Route path="/my-resume/tailor" element={<MyResumePage />} />
               <Route path="/partners" element={<PartnersPage />} />
+              <Route path="/for-companies" element={<CompanyAdvertisingPage />} />
+              <Route path="/for-companies/order" element={<CompanyAdvertisingPage />} />
               <Route path="/clubs/demo" element={<ClubDemoPage />} />
               <Route path="/portofoili" element={<PortfolioBuilderPage />} />
               <Route path="/portfolio" element={<PortfolioBuilderPage />} />

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import API_BASE_URL from "../config/api";
 import AnimatedCount from "../components/AnimatedCount";
 
@@ -116,6 +117,7 @@ const PartnersPage = () => {
               جرّب مع دربك
             </a>
             <span>تجربة محدودة دون رسوم خلال مرحلة الإطلاق.</span>
+            <Link to="/for-companies">باقات الإعلان للجهات</Link>
           </div>
         </div>
 

@@ -1,3 +1,5 @@
+import OpportunityAdvertisingImpression from "../components/OpportunityAdvertisingImpression";
+import { advertisementLabel, isCurrentAdvertisement } from "../utils/companyAdvertising";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Link,
@@ -1901,6 +1903,7 @@ export default function TrainingFinderPage() {
   ]);
   const visibleOpportunities = useMemo(() => {
     const filteredOpportunities = opportunities.filter((opportunity) => {
+      if (opportunity.isSponsored && !isCurrentAdvertisement(opportunity)) return false;
       const applicationState = getOpportunityApplicationState(
         opportunity.deadline,
         opportunity.status
@@ -4052,6 +4055,7 @@ export default function TrainingFinderPage() {
                     opportunity.deadline,
                     opportunity.status
                   );
+                  const adLabel = advertisementLabel(opportunity);
                   const opportunityLogoUrl =
                     opportunity.applicationUrl ||
                     opportunity.sourceUrl ||
@@ -4191,6 +4195,7 @@ export default function TrainingFinderPage() {
                           minWidth: 0,
                         }}
                       >
+                        {adLabel && <OpportunityAdvertisingImpression opportunity={opportunity} />}
                         <OrganizationLogo
                           name={opportunity.organizationName}
                           url={opportunityLogoUrl}
@@ -4227,12 +4232,12 @@ export default function TrainingFinderPage() {
                                   عن بعد
                                 </span>
                               )}
-                              {opportunity.featured && (
+                              {(adLabel || opportunity.featured) && (
                                 <span className="opportunity-featured-badge">
-                                  مميزة
+                                  {adLabel || "مميزة"}
                                 </span>
                               )}
-                              {!opportunity.featured && applicationState.tone !== "closed" && (
+                              {!adLabel && !opportunity.featured && applicationState.tone !== "closed" && (
                                 <span className={`opportunity-status ${applicationState.tone}`}>
                                   {applicationState.label}
                                 </span>
@@ -5338,8 +5343,8 @@ export default function TrainingFinderPage() {
                   {selectedOpportunityStatus.label}
                 </span>
               )}
-              {selectedOpportunity.featured && (
-                <span className="opportunity-featured-badge">مميزة</span>
+              {(advertisementLabel(selectedOpportunity) || selectedOpportunity.featured) && (
+                <span className="opportunity-featured-badge">{advertisementLabel(selectedOpportunity) || "مميزة"}</span>
               )}
               {selectedOpportunity.isDarbakApplication && (
                 <span className="opportunity-featured-badge is-darbak-application">
