@@ -114,7 +114,10 @@ function normalizeObservation(input) {
 function resolveObservation(input, normalized, previous, now) {
   const { content, contentHash } = normalized;
   const sameContent = previous?.contentHash === contentHash;
-  const unchangedVerification = previous && (sameContent || (previous.verificationStatus === "REJECTED" && !previous.classificationHash));
+  const newSaudiEvidence = !sameContent && previous?.geographyStatus === "NON_SAUDI" &&
+    ["SAUDI", "REMOTE_SAUDI_ELIGIBLE"].includes(content.geographyStatus);
+  const unchangedVerification = previous && (sameContent ||
+    (previous.verificationStatus === "REJECTED" && !previous.classificationHash && !newSaudiEvidence));
   const isForeign = content.geographyStatus === "NON_SAUDI";
   const status = isForeign ? "REJECTED" : input.verificationStatus ?? (unchangedVerification ? previous.verificationStatus : "NEEDS_REVIEW");
   if (!verificationStatuses.includes(status)) throw new Error("Invalid supply verification status");
@@ -150,12 +153,19 @@ function resolveObservation(input, normalized, previous, now) {
   };
 }
 
-// The canary reconciles only its recorded IDs. Keep the same record ID and
-// admission timestamps, move the unique identity atomically, and keep evidence history.
-async function reviseCanarySupply(previous, input, { model = Supply, now = new Date() } = {}) {
+// Reconcile only the selected record and keep its identity and evidence history.
+async function refreshSupplyEvidence(previous, input, { model = Supply, now = new Date(), skipUnchanged = true,
+  terminalDecision } = {}) {
   if (!previous?._id || !["LIKELY", "NEEDS_REVIEW"].includes(previous.verificationStatus)) return { action: "skipped", record: previous };
+  if (terminalDecision && !["REJECTED", "EXPIRED"].includes(terminalDecision.status)) {
+    throw new Error("Invalid terminal verification decision");
+  }
   const normalized = normalizeObservation(input);
-  const next = resolveObservation({ ...input, verificationStatus: "NEEDS_REVIEW", isActive: true }, normalized, previous, now);
+  if (skipUnchanged && normalized.contentHash === previous.contentHash && !terminalDecision) {
+    return { action: "duplicate", record: previous };
+  }
+  const next = resolveObservation({ ...input, verificationStatus: terminalDecision?.status || "NEEDS_REVIEW",
+    verificationReason: terminalDecision?.reason, isActive: true }, normalized, previous, now);
   if (input.searchQuery) next.searchQuery = string(input.searchQuery, 600);
   const history = Object.fromEntries(Object.keys(model.schema?.paths || Supply.schema.paths)
     .filter((key) => !["_id", "__v", "dedupeKey", "firstSeenAt", "lastSeenAt", "history"].includes(key) && !key.startsWith("classificationAttempt"))
@@ -164,7 +174,7 @@ async function reviseCanarySupply(previous, input, { model = Supply, now = new D
     const record = await model.findOneAndUpdate({
       _id: previous._id, __v: previous.__v, contentHash: previous.contentHash, verificationStatus: previous.verificationStatus,
     }, {
-      $set: { ...next, dedupeKey: normalized.dedupeKey },
+      $set: { ...next, dedupeKey: normalized.dedupeKey, verificationAttempts: 0, nextVerificationAttemptAt: now },
       $unset: { classification: "", classificationAttempt: "", classificationHash: "", classifiedAt: "", classifierVersion: "" },
       $push: { history: { ...history, supersededAt: now } }, $inc: { __v: 1 },
     }, { new: true, runValidators: true, overwriteImmutable: true }).lean();
@@ -174,6 +184,9 @@ async function reviseCanarySupply(previous, input, { model = Supply, now = new D
     throw error;
   }
 }
+
+const reviseCanarySupply = (previous, input, options = {}) =>
+  refreshSupplyEvidence(previous, input, { ...options, skipUnchanged: false });
 
 async function restoreCanaryEmployer(previous, employer, { model = Supply, now = new Date() } = {}) {
   const { dedupeKey, contentHash } = normalizeObservation({ ...previous, companyName: employer, employerName: employer });
@@ -188,14 +201,17 @@ async function restoreCanaryEmployer(previous, employer, { model = Supply, now =
   return updated;
 }
 
-async function ingestSupply(input, { model = Supply, now = new Date(), createIfMissing = true, preserveExisting = false } = {}) {
+async function ingestSupply(input, { model = Supply, now = new Date(), createIfMissing = true, preserveExisting = false, preserveStrongEvidence = false } = {}) {
   const normalized = normalizeObservation(input);
   const { dedupeKey } = normalized;
   if (model === Supply) await Supply.init();
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const previous = await model.findOne({ dedupeKey }).lean();
     if (!previous && !createIfMissing) return { action: "limited", record: null };
-    if (previous && preserveExisting) return { action: "duplicate", record: previous };
+    if (previous && (preserveExisting || (preserveStrongEvidence &&
+      (previous.verificationStatus === "VERIFIED" || (previous.destinationSource && !input.destinationSource))))) {
+      return { action: "duplicate", record: previous };
+    }
     const observation = resolveObservation(input, normalized, previous, now);
     if (input.searchQuery || previous?.searchQuery) observation.searchQuery = string(input.searchQuery || previous.searchQuery, 600);
     if (!previous) {
@@ -223,6 +239,8 @@ async function ingestSupply(input, { model = Supply, now = new Date(), createIfM
       }
       update.$push = { history: { ...oldObservation, supersededAt: now } };
       if (previous.contentHash !== observation.contentHash) {
+        update.$set.verificationAttempts = 0;
+        update.$set.nextVerificationAttemptAt = now;
         update.$unset = { classification: "", classificationAttempt: "", classificationHash: "", classifiedAt: "", classifierVersion: "" };
       }
     }
@@ -269,5 +287,5 @@ function findEligibleSupply({ model = Supply, now = new Date(), limit = 100, aft
   return model.find(filter).sort({ _id: 1 }).limit(limit).lean();
 }
 
-module.exports = { ingestSupply, eligibleSupplyFilter, findEligibleSupply, recordSupplyRecheck, reviseCanarySupply, restoreCanaryEmployer,
+module.exports = { ingestSupply, eligibleSupplyFilter, findEligibleSupply, recordSupplyRecheck, refreshSupplyEvidence, reviseCanarySupply, restoreCanaryEmployer,
   supplyDedupeKey: (input) => normalizeObservation(input).dedupeKey };

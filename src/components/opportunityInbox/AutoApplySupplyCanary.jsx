@@ -2,10 +2,12 @@ import React, { useState } from "react";
 import axios from "axios";
 import API_BASE_URL from "../../config/api";
 
+const summaryEndpoint = API_BASE_URL + "/api/admin/auto-apply-supply/shadow-summary";
 const endpoint = API_BASE_URL + "/api/admin/auto-apply-supply/canary";
 
 export default function AutoApplySupplyCanary({ password }) {
   const [open, setOpen] = useState(false);
+  const [shadow, setShadow] = useState(null);
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState(null);
   const [diagnostic, setDiagnostic] = useState(null);
@@ -24,6 +26,14 @@ export default function AutoApplySupplyCanary({ password }) {
     catch (failure) {
       setError(failure.response?.status === 404 ? "اختبار التوريد مقفّل على الخادم." : "تعذر تحميل تقرير التوريد.");
     } finally { setBusy(false); }
+  }
+
+  async function readShadow() {
+    setBusy(true);
+    setError("");
+    try { setShadow((await axios.get(summaryEndpoint, auth)).data); }
+    catch { setError("تعذر تحميل الملخص اليومي للتوريد."); }
+    finally { setBusy(false); }
   }
 
   async function run() {
@@ -70,12 +80,26 @@ export default function AutoApplySupplyCanary({ password }) {
     {open && <>
       <div className="oi-actions">
         <button type="button" disabled={busy} onClick={read}>تحديث تقرير التوريد</button>
+        {readiness?.standardCollectorOff === false && <button type="button" disabled={busy} onClick={readShadow}>ملخص التوريد اليومي</button>}
         {needsRepair && <button type="button" disabled={busy} onClick={repairIdentities}>تصحيح أسماء الجهات من السجل السابق</button>}
         {runnable && readiness.nextSlot === 3 && <button type="button" disabled={busy || Boolean(diagnostic)} onClick={probe}>تشخيص OpenAI ببيانات اصطناعية</button>}
         {runnable && <button type="button" disabled={busy} onClick={run}>تشغيل اختبار التوريد {readiness.nextSlot}</button>}
       </div>
       {busy && <p role="status">جارٍ العمل على اختبار التوريد…</p>}
       {error && <p role="alert">{error}</p>}
+      {shadow && <section aria-label="ملخص التوريد اليومي">
+        <h3>التوريد الداخلي · {shadow.daily.date}</h3>
+        <p>المخزون الموثّق المؤهل · {shadow.verifiedEligibleSupplyCount}</p>
+        <p>جديد · {shadow.daily.created} | محدث · {shadow.daily.updated} | مكرر · {shadow.daily.duplicates} | صُنّف · {shadow.daily.classified}</p>
+        <p>موثّق جديد · {shadow.daily.newVerified} | مرجح · {shadow.daily.newLikely} | يحتاج مراجعة · {shadow.daily.newNeedsReview}</p>
+        <p>أُعيد التحقق · {shadow.daily.rechecked} | رُقّي · {shadow.daily.promoted} | غير محسوم · {shadow.daily.unresolved}</p>
+        <p>مرفوض · {shadow.daily.rejected} | منتهٍ · {shadow.daily.expired}</p>
+        <p>فشل الاكتشاف · {shadow.daily.collectorFailures} | فشل التصنيف · {shadow.daily.aiFailures} | فشل الجلب · {shadow.daily.fetchFailures}</p>
+        {shadow.warnings.length > 0 && <ul role="alert">{shadow.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
+        <details><summary>آخر جولتين</summary><pre dir="ltr" aria-label="آخر تشغيل للتوريد">{JSON.stringify({
+          discovery: shadow.latestDiscovery, verification: shadow.latestVerification,
+        }, null, 2)}</pre></details>
+      </section>}
       {diagnostic && <div className="oi-run-history"><pre dir="ltr" aria-label="تقرير تشخيص OpenAI">{JSON.stringify(diagnostic, null, 2)}</pre></div>}
       {report && <div className="oi-run-history"><pre dir="ltr" aria-label="تقرير اختبار التوريد">{JSON.stringify(report, null, 2)}</pre></div>}
     </>}

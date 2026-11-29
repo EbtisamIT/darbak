@@ -2,7 +2,7 @@ const Supply = require("../models/AutoApplySupply");
 const Run = require("../models/AutoApplySupplyRun");
 const EmailChannel = require("../models/AutoApplyEmailChannel");
 const Opportunity = require("../models/Opportunity");
-const { ingestSupply, recordSupplyRecheck, reviseCanarySupply, supplyDedupeKey } = require("./autoApplySupply");
+const { ingestSupply, recordSupplyRecheck, reviseCanarySupply, supplyDedupeKey, eligibleSupplyFilter } = require("./autoApplySupply");
 const { classifySupplyBatch, classifierSettings, classificationHash, emptyAiMetrics } = require("./autoApplySupplyClassifier");
 const { legacyEmailObservation } = require("./legacyAutoApplySupply");
 const { settings, discoveryPlan } = require("./autoApplySupplyCollectorConfig");
@@ -123,22 +123,39 @@ function safeError(stage, error, metrics) {
   if (metrics.errorCodes.length < 20) metrics.errorCodes.push({ stage, code: allowed.test(code) ? code : "COLLECTOR_STEP_FAILED" });
 }
 
+async function shadowInventory(ids, now) {
+  const [rows, count] = await Promise.all([
+    Supply.find({ _id: { $in: ids } }).select("verificationStatus").lean(),
+    Supply.countDocuments(eligibleSupplyFilter(now)),
+  ]);
+  const statuses = Object.fromEntries(Supply.verificationStatuses.map((status) => [status, 0]));
+  for (const row of rows) statuses[row.verificationStatus] += 1;
+  return { statuses, verifiedEligibleSupplyCount: count };
+}
+
 async function runAutoApplySupplyDiscovery({
   trigger = "cli", env = process.env, preview = false, clock = () => new Date(),
   runs = mongoRuns(), registry = preview ? async () => SOURCES : () => registrySources({ activeOnly: true }),
   readSource = createReader, searchProvider, ingest = ingestSupply, listRechecks = existingSupply,
+  reportInventory = shadowInventory,
   recheck = recordSupplyRecheck, listDarbak = existingDarbak, classifyBatch = classifySupplyBatch, canarySlot, retryCandidateIds = [],
   revise = reviseCanarySupply, loadCanaryRecords = (ids) => Supply.find({ _id: { $in: ids } }).limit(6).lean(),
 } = {}) {
   const startedAt = clock();
+  const shadow = trigger === "scheduler";
+  if (shadow) {
+    env = { ...env, AUTO_APPLY_SUPPLY_MAX_QUERIES_PER_RUN: "8", AUTO_APPLY_SUPPLY_MAX_PAGES_PER_RUN: "20",
+      AUTO_APPLY_SUPPLY_MAX_NEW_CANDIDATES_PER_RUN: "25", AUTO_APPLY_SUPPLY_MAX_AI_CLASSIFICATIONS_PER_RUN: "5",
+      AUTO_APPLY_SUPPLY_AI_ENABLED: "true" };
+  }
   const config = settings(env);
   const aiSettings = classifierSettings(env);
   const isCanary = trigger === "canary";
-  const destinations = isCanary && canarySlot === 5;
-  const quality = isCanary && [4, 5].includes(canarySlot);
-  const dynamic = (isCanary && [3, 4, 5].includes(canarySlot)) || env.AUTO_APPLY_SUPPLY_DYNAMIC_DISCOVERY === "true";
+  const destinations = shadow || (isCanary && canarySlot === 5);
+  const quality = shadow || (isCanary && [4, 5].includes(canarySlot));
+  const dynamic = shadow || (isCanary && [3, 4, 5].includes(canarySlot)) || env.AUTO_APPLY_SUPPLY_DYNAMIC_DISCOVERY === "true";
   const end = +startedAt + (quality ? 180000 : RUN_BUDGET_MS);
-  let discoveryEnd = isCanary ? +startedAt + (destinations ? 65000 : 90000) : end;
+  let discoveryEnd = shadow ? end - 45000 : isCanary ? +startedAt + (destinations ? 65000 : 90000) : end;
   if (isCanary && ![1, 2, 3, 4, 5].includes(canarySlot)) throw new Error("CANARY_SLOT_REQUIRED");
   const run = preview ? null : await runs.acquire(trigger, startedAt, canarySlot);
   if (!preview && !run) return { status: "already_running" };
@@ -161,9 +178,9 @@ async function runAutoApplySupplyDiscovery({
   }
   const destinationLimit = Number(env.MAX_DESTINATION_RESOLVER_QUERIES_PER_OPPORTUNITY ?? 3);
   const destinationKeys = new Set();
-  let remainingResolverQueries = 6;
+  let remainingResolverQueries = shadow ? 0 : 6;
   let provider = searchProvider;
-  const seen = new Set(), readers = new Map(), pages = new Map();
+  const seen = new Set(), readers = new Map(), pages = new Map(), newIds = [];
   let status = "completed", discoveredNew = 0;
   function timeRemaining() { return clock().getTime() < end; }
   function discoveryTimeRemaining() { return +clock() < discoveryEnd; }
@@ -187,9 +204,10 @@ async function runAutoApplySupplyDiscovery({
       return;
     }
     await canWrite();
-    const result = await ingest(candidate, { now: clock(), preserveExisting: weak, createIfMissing: discoveredNew < config.maxNew });
+    const result = await ingest(candidate, { now: clock(), preserveExisting: weak, preserveStrongEvidence: shadow, createIfMissing: discoveredNew < config.maxNew });
     if (result.action === "limited") { metrics.limited += 1; return; }
-    if (destinations && result.record?._id) metrics.observedIds.push(String(result.record._id));
+    if (destinations && result.record?._id && result.action !== "duplicate") metrics.observedIds.push(String(result.record._id));
+    if (shadow && result.record?._id && (result.isNew || result.action === "created")) newIds.push(String(result.record._id));
     if (result.isNew || result.action === "created") discoveredNew += 1;
     if (isCanary && (result.isNew || result.action === "created")) metrics.candidateIds.push(String(result.record._id));
     if (result.isNew || result.action === "created") metrics.created += 1;
@@ -348,7 +366,7 @@ async function runAutoApplySupplyDiscovery({
   try {
     if (provider === undefined) provider = configuredSearchProvider();
     const { sources, queries } = discoveryPlan(config, await registry(), startedAt);
-    if (quality && !preview) {
+    if (isCanary && quality && !preview) {
       const priorRows = await loadCanaryRecords(retryCandidateIds);
       if ((!destinations && retryCandidateIds.length !== 4) || (destinations && ![4, 5, 6].includes(retryCandidateIds.length)) ||
         priorRows.length !== retryCandidateIds.length ||
@@ -400,7 +418,7 @@ async function runAutoApplySupplyDiscovery({
       metrics.reprocessWork.pages = metrics.pages;
       discoveryEnd = Math.min(end - 35000, +clock() + 90000);
     }
-    if (!preview && !isCanary && config.maxRechecks) {
+    if (!preview && !isCanary && !shadow && config.maxRechecks) {
       const rows = await listRechecks(config.maxRechecks, startedAt, sources.map((source) => source.key));
       for (const row of rows) {
         if (!discoveryTimeRemaining()) break;
@@ -418,7 +436,7 @@ async function runAutoApplySupplyDiscovery({
       }
     }
 
-    if (destinations) remainingResolverQueries = 6;
+    if (destinations && !shadow) remainingResolverQueries = 6;
     const searchResults = [];
     if (provider && config.maxPages) {
       for (const query of queries) {
@@ -489,7 +507,7 @@ async function runAutoApplySupplyDiscovery({
       } catch (error) { safeError("page", error, metrics); }
     }
 
-    if (!preview && !isCanary && timeRemaining()) {
+    if (!preview && !isCanary && !shadow && timeRemaining()) {
       try { await saveAll(await listDarbak(startedAt, Math.min(config.maxNew, 10), sources), { weak: true }); }
       catch (error) {
         if (["RUN_BUDGET_EXHAUSTED", "RUN_LEASE_LOST"].includes(error.message)) throw error;
@@ -512,7 +530,7 @@ async function runAutoApplySupplyDiscovery({
     if (!preview && aiSettings.enabled && timeRemaining()) {
       try {
         await classifyBatch({ env, clock, metrics: metrics.ai, canContinue: timeRemaining,
-          ...(isCanary ? {
+          ...(shadow ? { candidateIds: metrics.observedIds } : isCanary ? {
             candidateIds: destinations ? metrics.observedIds : quality ? metrics.candidateIds : [...new Set([...retryCandidateIds, ...metrics.candidateIds])],
             retryCandidateIds: quality ? [] : retryCandidateIds,
           } : {}),
@@ -520,6 +538,11 @@ async function runAutoApplySupplyDiscovery({
       } catch {
         safeError("classification", null, metrics);
       }
+    }
+    if (shadow && !preview) {
+      try { Object.assign(metrics, await reportInventory(newIds, clock())); }
+      catch (error) { safeError("inventory", error, metrics); }
+      delete metrics.observedIds;
     }
     if (!timeRemaining()) safeError("run", new Error("RUN_BUDGET_EXHAUSTED"), metrics);
     if (metrics.errors) status = "partial";

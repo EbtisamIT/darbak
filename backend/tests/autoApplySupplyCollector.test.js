@@ -261,11 +261,12 @@ test("schedule routes default off and require the configured token or existing a
   const routes = new Map();
   const app = { post: (path, ...handlers) => routes.set(path, handlers), get: (path, ...handlers) => routes.set(path, handlers) };
   const key = "x".repeat(40);
-  const env = { AUTO_APPLY_SUPPLY_COLLECTOR_TOKEN: key };
+  const env = { AUTO_APPLY_SUPPLY_COLLECTOR_TOKEN: key, AUTO_APPLY_REAL_SEND_ENABLED: "false" };
   const requireAdmin = (_req, res) => res.sendStatus(403);
-  let runs = 0;
+  let runs = 0, sweeps = 0;
   mountAutoApplySupplyCollectorRoutes(app, requireAdmin, { env, isConnected: () => true,
-    run: async () => { runs += 1; return { status: "completed" }; } });
+    run: async () => { runs += 1; return { status: "completed" }; },
+    sweep: async () => { sweeps += 1; return { status: "completed" }; } });
   async function call(path, token) {
     const req = { get: () => token };
     const res = { code: 200, set() {}, status(code) { this.code = code; return this; },
@@ -283,7 +284,14 @@ test("schedule routes default off and require the configured token or existing a
   assert.equal(await call(internal), 401);
   assert.equal(await call("/api/admin/auto-apply-supply/run", "Bearer " + key), 403);
   assert.equal(await call(internal, "Bearer " + key), 200);
+  const sweepRoute = "/api/internal/auto-apply-supply/verification/run";
+  assert.equal(await call(sweepRoute, "Bearer " + "y".repeat(40)), 401);
+  assert.equal(await call(sweepRoute, "Bearer " + key), 200);
+  env.AUTO_APPLY_REAL_SEND_ENABLED = "true";
+  assert.equal(await call(sweepRoute, "Bearer " + key), 409);
+  assert.equal(await call(internal, "Bearer " + key), 409);
   assert.equal(runs, 1);
+  assert.equal(sweeps, 1);
 });
 
 test("watchlist reuses the approved Darbak names; bilingual plans include graduate and student programs", () => {
@@ -438,4 +446,27 @@ test("destination canary passes no-channel program identity to the resolver with
   assert.equal(result.destination.targetedSearch, 1);
   assert.equal(result.destination.resolved, 1);
   assert.equal(result.uniqueCandidates, 1);
+});
+
+test("scheduled discovery is idempotent, applies shadow limits and never imports legacy records", async () => {
+  const f = fixture({ env: { AUTO_APPLY_SUPPLY_SEARCH_QUERIES: Array.from({ length: 10 }, (_, i) => "internship Saudi Arabia " + i).join("\n") } });
+  let aiCalls = 0;
+  const options = {
+    trigger: "scheduler", listDarbak: assert.fail, listRechecks: assert.fail,
+    classifyBatch: async ({ env, candidateIds }) => {
+      assert.equal(env.AUTO_APPLY_SUPPLY_MAX_AI_CLASSIFICATIONS_PER_RUN, "5");
+      assert.equal(env.AUTO_APPLY_SUPPLY_MAX_PAGES_PER_RUN, "20");
+      aiCalls += candidateIds.length;
+    },
+    reportInventory: async (ids) => ({ statuses: { NEEDS_REVIEW: ids.length }, verifiedEligibleSupplyCount: 0 }),
+  };
+  const first = await f.collect(options);
+  const second = await f.collect(options);
+  assert.equal(first.queries, 8);
+  assert.ok(first.created > 0);
+  assert.equal(second.created, 0);
+  assert.equal(second.duplicates, first.created);
+  assert.equal(aiCalls, first.created);
+  assert.equal(f.supply.rows.size, first.created);
+  assert.equal(first.statuses.NEEDS_REVIEW, first.created);
 });

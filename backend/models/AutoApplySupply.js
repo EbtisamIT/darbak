@@ -83,12 +83,16 @@ const schema = new mongoose.Schema({
     retryAfter: Date,
     failureCode: String,
   },
+  verificationAttempts: Number,
+  lastVerificationAttemptAt: Date,
+  nextVerificationAttemptAt: Date,
   firstSeenAt: { type: Date, required: true },
   lastSeenAt: { type: Date, required: true },
   dedupeKey: { type: String, required: true, immutable: true },
   history: { type: [historySchema], default: [], select: false },
 });
 
+schema.index({ verificationStatus: 1, isActive: 1, nextVerificationAttemptAt: 1, lastVerificationAttemptAt: 1, _id: 1 });
 schema.index({ dedupeKey: 1 }, { unique: true });
 schema.index({ verificationStatus: 1, isActive: 1, channelType: 1, expiresAt: 1, deadline: 1 });
 schema.index({ collectorSource: 1, isActive: 1, lastCheckedAt: 1, _id: 1 });

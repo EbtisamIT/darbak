@@ -153,7 +153,7 @@ function emptyDestinationMetrics() {
 }
 
 async function resolveApplicationDestination({ record, page, candidates = [], sources, read, search,
-  canRead = () => true, queryLimit = 3, now = new Date(), onError = () => {} }) {
+  canRead = () => true, queryLimit = 3, useFreshObservation = false, now = new Date(), onError = () => {} }) {
   const metrics = emptyDestinationMetrics();
   if (!record.employerName || record.geographyStatus === "NON_SAUDI" || !record.trainingType) return { channel: null, metrics };
   const policy = classifyByPolicy({ ...record }, null, now);
@@ -249,7 +249,7 @@ async function resolveApplicationDestination({ record, page, candidates = [], so
 
   try {
     if (page && (record.sourceRole === "OFFICIAL_EMPLOYER" || recognizedAts(page.url))) {
-      const direct = await checkPage(page, record, null, { independentAts: recognizedAts(page.url) });
+      const direct = await checkPage(page, useFreshObservation ? null : record, null, { independentAts: recognizedAts(page.url) });
       if (direct) return direct;
     }
     if (record.deadline && +new Date(record.deadline) <= +now) return { channel: null, metrics: { ...metrics, unresolved: 1 } };

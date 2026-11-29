@@ -3,6 +3,8 @@ const mongoose = require("mongoose");
 const Supply = require("../models/AutoApplySupply");
 const { runAutoApplySupplyDiscovery, mongoRuns } = require("./autoApplySupplyCollector");
 const { canaryEnvironment, canaryReadiness, canaryAudit, priorCanaryIds, repairCanaryIdentities } = require("./autoApplySupplyCanary");
+const { shadowSupplyReport } = require("./autoApplySupplyShadowReport");
+const { runAutoApplySupplyVerificationSweep } = require("./autoApplySupplyVerification");
 const { classifySupplyBatch, classifierSettings } = require("./autoApplySupplyClassifier");
 
 function validSchedulerToken(header, secret) {
@@ -14,7 +16,7 @@ function validSchedulerToken(header, secret) {
 
 function mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
   env = process.env, isConnected = () => mongoose.connection.readyState === 1,
-  run = runAutoApplySupplyDiscovery, reports = mongoRuns(),
+  run = runAutoApplySupplyDiscovery, sweep = runAutoApplySupplyVerificationSweep, reports = mongoRuns(), shadowReport = shadowSupplyReport,
   auditCanary = canaryAudit, probeClassifier = classifySupplyBatch, repairIdentities = repairCanaryIdentities,
   getClassification = (id) => Supply.findById(id).select("companyName opportunityTitle sourceType sourceUrl evidenceText emailEvidenceText applicationEvidenceText pageTitle verificationStatus verificationReason classifiedAt classifierVersion classificationHash classification").lean(),
 } = {}) {
@@ -27,22 +29,42 @@ function mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
     if (!isConnected()) return res.status(503).json({ error: "DATABASE_UNAVAILABLE" });
     next();
   };
+  let lastAuthWarningAt = 0;
   const authenticateScheduler = (req, res, next) => {
     if (!validSchedulerToken(req.get("Authorization"), env.AUTO_APPLY_SUPPLY_COLLECTOR_TOKEN)) {
+      if (Date.now() - lastAuthWarningAt >= 60000) {
+        lastAuthWarningAt = Date.now();
+        console.warn(JSON.stringify({ event: "auto_apply_supply_scheduler_auth_failed", route: req.path }));
+      }
       return res.status(401).json({ error: "UNAUTHORIZED" });
     }
     next();
   };
-  const launch = (trigger) => async (_req, res) => {
+  const shadowOnly = (_req, res, next) => {
+    if (env.AUTO_APPLY_REAL_SEND_ENABLED !== "false") return res.status(409).json({ error: "SHADOW_GUARD_ACTIVE" });
+    next();
+  };
+  let activeWarnings = new Set();
+  const launch = (trigger, execute = run) => async (_req, res) => {
     try {
-      const result = await run({ trigger, env });
+      const result = await execute({ trigger, env });
       const status = result.status === "already_running" ? 409 : result.status === "failed" ? 502 : 200;
       res.status(status).json(result);
+      if (trigger !== "admin" && result.finishedAt) {
+        void shadowReport().then(({ warnings }) => {
+          for (const warning of warnings) {
+            if (!activeWarnings.has(warning)) console.warn(JSON.stringify({ event: "auto_apply_supply_shadow_warning", warning }));
+          }
+          activeWarnings = new Set(warnings);
+        }).catch(() => {});
+      }
     } catch {
       res.status(503).json({ error: "SUPPLY_COLLECTOR_UNAVAILABLE" });
     }
   };
-  app.post("/api/internal/auto-apply-supply/run", enabled, authenticateScheduler, ready, launch("scheduler"));
+  app.post("/api/internal/auto-apply-supply/run", enabled, authenticateScheduler, shadowOnly, ready, launch("scheduler"));
+  app.post("/api/internal/auto-apply-supply/verification/run", enabled, authenticateScheduler, shadowOnly, ready,
+    launch("verification", sweep));
   app.post("/api/admin/auto-apply-supply/run", enabled, requireAdmin, ready, launch("admin"));
   const canaryEnabled = (_req, res, next) => {
     res.set("Cache-Control", "no-store");
@@ -114,6 +136,10 @@ function mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
   app.get("/api/admin/auto-apply-supply/summary", enabled, requireAdmin, ready, async (_req, res) => {
     try { res.json({ run: await reports.latest() }); }
     catch { res.status(503).json({ error: "SUPPLY_COLLECTOR_UNAVAILABLE" }); }
+  });
+  app.get("/api/admin/auto-apply-supply/shadow-summary", enabled, requireAdmin, ready, async (_req, res) => {
+    try { res.json(await shadowReport()); }
+    catch { res.status(503).json({ error: "SUPPLY_SUMMARY_UNAVAILABLE" }); }
   });
   app.get("/api/admin/auto-apply-supply/:id/classification", enabled, requireAdmin, ready, async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.id)) return res.sendStatus(404);
