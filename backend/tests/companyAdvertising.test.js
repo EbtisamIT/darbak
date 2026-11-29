@@ -164,6 +164,37 @@ test("verified admin activation publishes once; non-admin and declined requests 
   assert.deepEqual(g.counters(), [1, 0, 0]);
 });
 
+test("failed and cancelled provider invoices cannot activate or publish", async () => {
+  const f = fixture();
+  await f.call(create, { body: draft });
+  for (const status of ["failed", "canceled"]) {
+    f.invoice({ ...received(), status });
+    await f.call(callback, { body: { id: paymentId, status: "paid" } });
+    assert.notEqual(f.record().paymentStatus, "PAID");
+    const result = await f.call(review, { admin: true, body: { action: "activate", companyVerified: true } });
+    assert.equal(result.code, 409);
+  }
+  assert.equal(f.record().orderStatus, "CANCELLED");
+  assert.deepEqual(f.counters(), [1, 0, 0]);
+});
+
+test("external advertising keeps the opportunity's independent application deadline", async () => {
+  const order = { ...buildOrder(draft), _id: id };
+  const company = { _id: "company", name: draft.company.name, slug: "example", isPublished: true };
+  let opportunity;
+  const publish = createAdvertisingPublisher({
+    Company: { findOne: () => find(() => company) },
+    Opportunity: { async create([values]) { opportunity = values; return [{ _id: "opportunity" }]; } },
+    normalizeSlug: (value) => value, matchesCompany: (row, name) => row.name === name,
+  });
+  const activatedAt = new Date("2026-12-01T09:00:00Z");
+  const expiresAt = new Date("2026-12-31T09:00:00Z");
+  await publish(order, { companySlug: "example", activatedAt, expiresAt, applicationDeadline: expiresAt });
+  assert.equal(opportunity.deadline, order.opportunityDraft.deadline);
+  assert.equal(opportunity.sponsoredUntil, expiresAt);
+  assert.equal(opportunity.featured, false);
+});
+
 test("campaign publication uses the existing applicant campaign and its normal application URL", async () => {
   const order = { ...buildOrder({ ...draft, packageId: "application_campaign",
     opportunityDraft: { ...draft.opportunityDraft, applicationMethod: "darbak" } }), _id: id };

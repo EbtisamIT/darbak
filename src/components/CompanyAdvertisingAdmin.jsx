@@ -34,9 +34,9 @@ function OrderRow({ order, busy, onAction, onMetrics, metrics }) {
       <label>الرابط المختصر لجهة منشورة <input value={companySlug} onChange={(event) => setCompanySlug(event.target.value)} style={{ maxWidth: "100%" }} /></label>
       <small>اتركوه فارغًا لإنشاء صفحة للجهة الجديدة.</small>
       <label><input type="checkbox" checked={verified} onChange={(event) => setVerified(event.target.checked)} /> تحققت من صفة ممثل الجهة</label>
-      <button type="button" disabled={busy || !verified} onClick={() => onAction({ action: "activate", companySlug, companyVerified: verified })}>اعتماد وتفعيل</button>
+      <button type="button" disabled={busy || !verified} onClick={() => onAction({ action: "activate", companySlug, companyVerified: verified })}>اعتماد ونشر</button>
       <label>سبب الرفض <textarea value={note} onChange={(event) => setNote(event.target.value)} maxLength={800} style={{ maxWidth: "100%" }} /></label>
-      <button type="button" disabled={busy || !note.trim()} onClick={() => onAction({ action: "reject", note })}>رفض الطلب</button>
+      <button type="button" disabled={busy || !note.trim()} onClick={() => onAction({ action: "reject", note })}>رفض</button>
     </div>}
     {["DRAFT", "PAYMENT_PENDING"].includes(order.orderStatus) && <button type="button" disabled={busy} onClick={() => onAction({ action: "refresh_payment" })}>التحقق من الدفع</button>}
     {order.opportunityId && <button type="button" disabled={busy} onClick={onMetrics}>عرض الإحصاءات</button>}

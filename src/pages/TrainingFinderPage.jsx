@@ -1,5 +1,5 @@
 import OpportunityAdvertisingImpression from "../components/OpportunityAdvertisingImpression";
-import { advertisementLabel, isCurrentAdvertisement } from "../utils/companyAdvertising";
+import { advertisementLabel } from "../utils/companyAdvertising";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Link,
@@ -1903,7 +1903,6 @@ export default function TrainingFinderPage() {
   ]);
   const visibleOpportunities = useMemo(() => {
     const filteredOpportunities = opportunities.filter((opportunity) => {
-      if (opportunity.isSponsored && !isCurrentAdvertisement(opportunity)) return false;
       const applicationState = getOpportunityApplicationState(
         opportunity.deadline,
         opportunity.status

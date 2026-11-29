@@ -155,7 +155,7 @@ export default function CompanyAdvertisingPage() {
 
     {selected && <section ref={form} className="advertising-form-shell">
       <h2>{step === "details" ? "بيانات الإعلان" : "مراجعة الطلب"}</h2>
-      <p>{selected.name} · {price(selected.amount)} · {selected.durationDays} يومًا</p>
+      {step === "details" && <p>{selected.name} · {price(selected.amount)} · {selected.durationDays} يومًا</p>}
       {step === "details" ? <form className="advertising-form" onSubmit={(e) => {
         e.preventDefault(); setError(""); setStep("review");
         window.requestAnimationFrame(() => form.current?.scrollIntoView?.({ behavior: "smooth", block: "start" }));
@@ -189,7 +189,9 @@ export default function CompanyAdvertisingPage() {
         <button className="advertising-button" type="submit">مراجعة الطلب</button>
       </form> : <>
         <InfoRows rows={[
-          ["الجهة", draft.companyName], ["بريد العمل", <bdi>{draft.workEmail}</bdi>], ["الفرصة", draft.title],
+          ["الجهة", draft.companyName], ["الفرصة", draft.title], ["الباقة", selected.name],
+          ["مدة الإعلان", selected.durationDays + " يومًا من التفعيل"], ["المبلغ النهائي", price(selected.amount)],
+          ["بريد العمل", <bdi>{draft.workEmail}</bdi>],
           ["نوع التدريب", draft.trainingType], ["المدينة", draft.city], ["التخصصات", draft.majors], ["آخر موعد للتقديم", draft.deadline],
           ["الوصف", draft.description], ["طريقة التقديم", selected.campaign ? "داخل دربك" : <bdi>{draft.applicationMethod === "email" ? draft.applicationEmail : draft.applicationUrl}</bdi>],
         ]} />

@@ -2010,8 +2010,6 @@ const isClosedByDeadline = (deadline) => {
   return deadlineDate < new Date();
 };
 
-const advertisingVisibility = (now = new Date()) => ({ $nor: [{ isSponsored: true, sponsoredUntil: { $lte: now } }] });
-
 const getExpiredOpportunityCutoff = () => {
   const cutoff = new Date();
   cutoff.setHours(0, 0, 0, 0);
@@ -2803,7 +2801,7 @@ const getVerifiedCompanyDirectoryCounts = async (companies = []) => {
     InterviewQuestion.find({ companyId: { $in: companyIds }, status: "approved" })
       .select("companyId organizationName city major majorCategory questions createdAt")
       .lean(),
-    Opportunity.find({ companyId: { $in: companyIds }, ...buildRealOpportunityFilter(), ...advertisingVisibility() })
+    Opportunity.find({ companyId: { $in: companyIds }, ...buildRealOpportunityFilter() })
       .select("companyId organizationName status")
       .lean(),
   ]);
@@ -3236,7 +3234,7 @@ app.get('/api/companies/:slug/content', async (req, res) => {
         .sort({ createdAt: -1 })
         .limit(400)
         .lean(),
-      Opportunity.find({ $and: [buildRealOpportunityFilter(companyContentFilter), advertisingVisibility()] })
+      Opportunity.find(buildRealOpportunityFilter(companyContentFilter))
         .select(`${OPPORTUNITY_PUBLIC_FIELDS} applicationUrl note keywords`)
         .sort({ featured: -1, createdAt: -1 })
         .limit(60)
@@ -17191,7 +17189,7 @@ app.get('/api/opportunities', async (req, res) => {
     ).trim();
     const search = (req.query.search || req.query.q || "").toString().trim().slice(0, 160);
 
-    const andFilters = [{ status: { $in: ["active", "expired"] } }, advertisingVisibility()];
+    const andFilters = [{ status: { $in: ["active", "expired"] } }];
 
     if (major || majorCategories.length > 0) {
       andFilters.push({
@@ -17312,7 +17310,6 @@ app.get('/api/opportunities/weekly-highlight', async (req, res) => {
 
     const filter = {
       status: "active",
-      ...advertisingVisibility(),
       createdAt: { $gte: startOfWeek },
     };
     const [count, recentOpportunities] = await Promise.all([
@@ -17367,7 +17364,6 @@ app.get('/api/opportunities/:id', async (req, res) => {
 
     const opportunity = await Opportunity.findOne({
       _id: req.params.id,
-      ...advertisingVisibility(),
       status: { $in: ["active", "expired"] },
     }).lean();
 

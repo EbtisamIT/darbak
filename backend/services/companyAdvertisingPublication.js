@@ -53,7 +53,7 @@ function createAdvertisingPublisher({
         ...identity, title: draft.title, logoUrl: order.company.logoUrl || company.logoUrl, note: draft.description,
         applicationMethod: draft.applicationMethod,
         applicationUrl: draft.applicationMethod === "email" ? "mailto:" + draft.applicationEmail : draft.applicationUrl,
-        sourceUrl: "", keywords: [draft.trainingType], deadline: applicationDeadline,
+        sourceUrl: "", keywords: [draft.trainingType], deadline: draft.deadline,
         sourceType: "admin", status: "active",
       };
     }

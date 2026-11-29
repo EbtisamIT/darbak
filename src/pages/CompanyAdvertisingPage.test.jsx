@@ -53,12 +53,12 @@ test("admin review requires the company check before activation", async () => {
   }] } });
   axios.post.mockResolvedValue({ data: { orderStatus: "ACTIVE" } });
   render(<CompanyAdvertisingAdmin password="fixture" />);
-  const activate = await screen.findByRole("button", { name: "اعتماد وتفعيل", hidden: true });
+  const activate = await screen.findByRole("button", { name: "اعتماد ونشر", hidden: true });
   expect(activate).toBeDisabled();
   fireEvent.click(screen.getByText("جهة اختبار", { selector: "strong" }).closest("summary"));
   fireEvent.click(screen.getByLabelText("تحققت من صفة ممثل الجهة"));
   fireEvent.click(activate);
   expect(axios.post).toHaveBeenCalledWith(expect.stringContaining("/ad1/action"),
     { action: "activate", companySlug: "", companyVerified: true }, { headers: { "x-admin-password": "fixture" } });
-  await screen.findByRole("button", { name: "اعتماد وتفعيل" });
+  await screen.findByRole("button", { name: "اعتماد ونشر" });
 });
