@@ -7,6 +7,8 @@ import AdminAnalyticsV2 from "../components/AdminAnalyticsV2";
 import AdminUserAnalyticsSummary from "../components/AdminUserAnalyticsSummary";
 import AdminSubscriptionManagement from "../components/AdminSubscriptionManagement";
 import OpportunityInbox from "../components/opportunityInbox/OpportunityInbox";
+import OpportunityQuickAdd from "../components/opportunityAdmin/OpportunityQuickAdd";
+import OpportunityLinkAlerts from "../components/opportunityAdmin/OpportunityLinkAlerts";
 import OpportunityFormFields from "../components/opportunityInbox/OpportunityFormFields";
 import StudentFeedbackControls from "../components/StudentFeedbackControls";
 
@@ -1164,6 +1166,7 @@ export default function AdminReviewPage() {
   const [updatingFeaturedExperienceId, setUpdatingFeaturedExperienceId] =
     useState("");
   const [opportunityForm, setOpportunityForm] = useState(defaultOpportunityForm);
+  const [opportunityDraftNotes, setOpportunityDraftNotes] = useState(null);
   const [editingOpportunityId, setEditingOpportunityId] = useState(null);
   const [savingOpportunity, setSavingOpportunity] = useState(false);
 
@@ -2784,6 +2787,38 @@ export default function AdminReviewPage() {
   const resetOpportunityForm = () => {
     setOpportunityForm(defaultOpportunityForm);
     setEditingOpportunityId(null);
+    setOpportunityDraftNotes(null);
+  };
+
+  // Quick add: fill the normal form from a pasted advert; the admin reviews and saves.
+  const applyOpportunityDraft = (draft = {}, notes = []) => {
+    setOpportunityDraftNotes(notes);
+    const cities = normalizeFormArray(draft.cities);
+    const categories = normalizeFormArray(draft.majorCategories);
+    setEditingOpportunityId(null);
+    setOpportunityForm({
+      ...defaultOpportunityForm,
+      organizationName: draft.organizationName || "",
+      title: draft.title || "",
+      cities,
+      city: cities[0] || "",
+      majorCategories: categories,
+      specialties: draft.allMajors || categories.length === 0 ? [ALL_SPECIALTIES_VALUE] : [],
+      trainingMode: draft.trainingMode || "",
+      targetAudience: draft.targetAudience || "",
+      hasReward: draft.hasReward || "",
+      applicationMethod: draft.applicationMethod || "",
+      applicationUrl: draft.applicationUrl || "",
+      sourceUrl: draft.sourceUrl || "",
+      deadline: draft.deadline || "",
+      note: draft.note || "",
+    });
+    setMessage("");
+    window.setTimeout(() => {
+      document
+        .getElementById("admin-opportunity-form")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 0);
   };
 
   const applyOpportunityFilters = () => {
@@ -2801,6 +2836,7 @@ export default function AdminReviewPage() {
   };
 
   const startOpportunityEdit = (opportunity) => {
+    setOpportunityDraftNotes(null);
     setEditingOpportunityId(opportunity._id);
     setOpportunityForm({
       organizationName: opportunity.organizationName || "",
@@ -6860,6 +6896,21 @@ export default function AdminReviewPage() {
         <OpportunityInbox password={password} refreshKey={inboxRefreshKey} formOptions={{ adminColors, adminSelectStyle, MultiChipSelector, opportunityCityOptions, majorCategoryOptions, normalizeFormArray, ALL_SPECIALTIES_VALUE, getSpecialtiesForCategories, getCategoriesForSpecialties, opportunitySelectFields }} />
       ) : adminView === "opportunities" ? (
         <div style={{ display: "grid", gap: "12px" }}>
+          <OpportunityQuickAdd
+            password={password}
+            cityOptions={opportunityCityOptions}
+            majorOptions={majorCategoryOptions}
+            onDraft={applyOpportunityDraft}
+            adminColors={adminColors}
+            cardStyle={cardStyle}
+            adminSelectStyle={adminSelectStyle}
+          />
+          <OpportunityLinkAlerts
+            password={password}
+            onChange={fetchOpportunities}
+            adminColors={adminColors}
+            cardStyle={cardStyle}
+          />
           <section
             style={{
               ...cardStyle,
@@ -7052,6 +7103,31 @@ export default function AdminReviewPage() {
                 الفرص هنا تظهر للطلاب في صفحة وين أتدرب بشكل مستقل عن التجارب.
               </p>
             </div>
+
+            {opportunityDraftNotes && (
+              <div
+                role="status"
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: "10px",
+                  border: `1px solid ${adminColors.inputBorder}`,
+                  color: adminColors.textSoft,
+                  fontSize: "13px",
+                  lineHeight: 1.8,
+                }}
+              >
+                <strong style={{ color: adminColors.brand }}>
+                  عُبّئ النموذج من الإعلان. لم يُنشر شيء بعد — راجعي ثم اضغطي «إضافة الفرصة».
+                </strong>
+                {opportunityDraftNotes.length > 0 && (
+                  <ul style={{ margin: "6px 0 0", paddingInlineStart: "18px", color: "#f3d28b" }}>
+                    {opportunityDraftNotes.map((note) => (
+                      <li key={note}>{note}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
 
             <section
               style={{

@@ -127,16 +127,17 @@ const opportunitySchema = new mongoose.Schema(
       default: false,
       index: true,
     },
-    // Written only by the opportunity autopilot (daily source re-check).
-    automationCheck: {
+    // Written only by the daily link check (services/opportunityLinkCheck.js).
+    linkCheck: {
       type: new mongoose.Schema({
-        autoPublished: Boolean,
-        lastCheckedAt: Date,
-        lastResult: { type: String, enum: ["open", "closed", "gone", "inconclusive", "unverifiable"] },
-        closedSignals: { type: Number, default: 0 },
-        closedAt: Date,
-        closedReason: String,
-        ignore: Boolean,
+        checkedAt: Date,
+        url: String,
+        state: { type: String, enum: ["ok", "closed", "gone", "unreachable"] },
+        evidence: String,
+        goneDays: { type: Number, default: 0 },
+        lastGoneAt: Date,
+        autoClosedAt: Date,
+        keptOpenAt: Date,
       }, { _id: false }),
       default: undefined,
     },
