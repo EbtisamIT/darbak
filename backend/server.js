@@ -27,7 +27,8 @@ const Company = require('./models/Company');
 const Opportunity = require('./models/Opportunity');
 const { createOpportunityCandidateRouter } = require('./services/opportunityCandidateRoutes');
 const { createOpportunityImportRouter } = require('./services/opportunityDiscovery/importRoutes');
-const { createOpportunityAutopilot } = require('./services/opportunityDiscovery/autopilot');
+const { extractOpportunityDraft } = require('./services/opportunityQuickAdd');
+const { createOpportunityLinkChecker } = require('./services/opportunityLinkCheck');
 const { rankOpportunitySearchResults } = require('./services/opportunitySearch');
 const { buildSubscriptionDashboard } = require("./services/subscriptionDashboard");
 const { createCheckoutSingleFlight } = require("./services/checkoutSingleFlight");
@@ -20259,38 +20260,14 @@ require("./services/companyAdvertisingRoutes").mountCompanyAdvertisingRoutes(app
   analytics: getCompanyAdvertisingMetrics,
 });
 
-const opportunityAutopilot = createOpportunityAutopilot({
-  sanitizeOpportunityPayload,
-  hydrateDarbakOpportunityFromCampaign,
-  containsBlockedTerms,
-  onPublish: invalidateOpportunityReadCache,
-});
-
 app.use('/api/admin/opportunity-candidates', createOpportunityCandidateRouter({
   requireAdmin,
   sanitizeOpportunityPayload,
   hydrateDarbakOpportunityFromCampaign,
   containsBlockedTerms,
   onPublish: invalidateOpportunityReadCache,
-  autopilot: opportunityAutopilot,
 }));
 
-// External scheduler entry point (for hosts that sleep). Idempotent: discovery
-// slots, the daily re-check and the lease are tracked in MongoDB.
-const OPPORTUNITY_AUTOPILOT_CRON_SECRET = process.env.OPPORTUNITY_AUTOPILOT_CRON_SECRET || TELEGRAM_CRON_SECRET;
-app.post('/api/internal/opportunity-autopilot/tick', (req, res) => {
-  if (!OPPORTUNITY_AUTOPILOT_CRON_SECRET) {
-    return res.status(500).json({ error: "Opportunity autopilot cron secret is not configured" });
-  }
-  const provided = String(req.headers["x-opportunity-autopilot-secret"] || "");
-  const expected = Buffer.from(OPPORTUNITY_AUTOPILOT_CRON_SECRET);
-  const given = Buffer.from(provided);
-  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
-    return res.status(401).json({ error: "Unauthorized" });
-  }
-  setImmediate(() => opportunityAutopilot.tick());
-  return res.status(202).json({ accepted: true });
-});
 
 app.get('/api/admin/opportunities', requireAdmin, async (req, res) => {
   try {
@@ -20429,6 +20406,49 @@ app.get('/api/admin/interview-questions', requireAdmin, async (req, res) => {
   } catch (err) {
     console.error("❌ Admin interview questions fetch error:", err);
     res.status(500).json({ error: err.message });
+  }
+});
+
+const opportunityLinkChecker = createOpportunityLinkChecker({ onChange: invalidateOpportunityReadCache });
+
+// Quick add: reads a pasted advert (link or text) and returns a draft for the
+// admin form. Nothing is saved here; the admin reviews and saves as usual.
+app.post('/api/admin/opportunities/quick-add/extract', requireAdmin, async (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store");
+    const { text, url, cityOptions, majorOptions } = req.body || {};
+    if (String(text || "").length > 40000 || String(url || "").length > 3000) {
+      return res.status(400).json({ error: "النص طويل جدًا. الصقي نص الإعلان فقط." });
+    }
+    res.json(await extractOpportunityDraft({ text, url, cityOptions, majorOptions }));
+  } catch (err) {
+    if (!err.status) console.error("❌ Opportunity quick add error:", err.message);
+    res.status(err.status || 500).json({ error: err.status ? err.message : "تعذر تحليل الإعلان." });
+  }
+});
+
+app.get('/api/admin/opportunities/link-check', requireAdmin, async (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store");
+    if (mongoose.connection.readyState !== 1) return res.status(503).json({ error: "Database is not connected" });
+    res.json(await opportunityLinkChecker.status());
+  } catch (err) {
+    console.error("❌ Opportunity link check status error:", err.message);
+    res.status(500).json({ error: "تعذر تحميل نتائج فحص الروابط." });
+  }
+});
+
+app.post('/api/admin/opportunities/link-check/run', requireAdmin, (req, res) => {
+  setImmediate(() => opportunityLinkChecker.run());
+  res.status(202).json({ started: true });
+});
+
+app.post('/api/admin/opportunities/:id/link-check/:action', requireAdmin, async (req, res) => {
+  try {
+    res.json(await opportunityLinkChecker.decide(req.params.id, req.params.action));
+  } catch (err) {
+    if (!err.status) console.error("❌ Opportunity link check decision error:", err.message);
+    res.status(err.status || 500).json({ error: err.status ? err.message : "تعذر تنفيذ الإجراء." });
   }
 });
 
@@ -21046,6 +21066,5 @@ app.delete('/api/admin/company-applications/:id', requireAdmin, async (req, res)
 
 app.listen(PORT, () => {
   console.log(`🚀 Server running on port ${PORT}`);
-  // Does nothing until an admin enables the autopilot in the Opportunity Inbox.
-  opportunityAutopilot.start();
+  opportunityLinkChecker.start();
 });
