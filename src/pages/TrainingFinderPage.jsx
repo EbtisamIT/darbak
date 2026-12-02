@@ -1,5 +1,6 @@
 import OpportunityAdvertisingImpression from "../components/OpportunityAdvertisingImpression";
 import { advertisementLabel } from "../utils/companyAdvertising";
+import OpportunityDetailSections, { OpportunityMajors } from "../components/OpportunityDetailSections";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Link,
@@ -4283,7 +4284,7 @@ export default function TrainingFinderPage() {
 
                       <p className="opportunity-card-majors">
                         {(opportunity.specialties?.length ? opportunity.specialties : opportunity.majorCategories || [])
-                          .slice(0, 2).join(" • ") || "التخصص غير محدد"}
+                          .slice(0, 2).join(" • ") || "جميع التخصصات"}
                         {(opportunity.specialties?.length || opportunity.majorCategories?.length || 0) > 2
                           ? ` +${(opportunity.specialties?.length || opportunity.majorCategories?.length) - 2}`
                           : ""}
@@ -5388,18 +5389,10 @@ export default function TrainingFinderPage() {
                 />
               )}
 
+            <OpportunityMajors opportunity={selectedOpportunity} />
+
             <div className="premium-preview-blur-wrap">
-              <h3 className="opportunity-detail-section-title">شروط التقديم ومعلومات الفرصة</h3>
-              <p
-                className={`opportunity-detail-note${
-                  isSelectedOpportunityLocked
-                    ? " is-premium-preview-blurred"
-                    : ""
-                }`}
-              >
-                {selectedOpportunity.note ||
-                  "يتم عرض الفرص حسب المعلومات المتاحة وقت الإضافة، ويرجى التحقق من شروط الجهة قبل التقديم."}
-              </p>
+              <OpportunityDetailSections opportunity={selectedOpportunity} blurred={isSelectedOpportunityLocked} />
               {isSelectedOpportunityLocked && (
                 <span className="premium-preview-blur-label">
                   التفاصيل الكاملة متاحة عبر دربك+

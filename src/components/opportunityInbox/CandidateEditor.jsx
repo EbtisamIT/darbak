@@ -21,7 +21,7 @@ export default function CandidateEditor({ candidate, formOptions, onSave, onCanc
   };
   return <form className="oi-editor" onSubmit={save}>
     <CandidateLinks item={{ ...candidate, opportunityDraft: form }} showEvidence />
-    <OpportunityFormFields {...formOptions} opportunityForm={form} updateOpportunityField={(field, value) => setForm((previous) => ({ ...previous, [field]: value }))} />
+    <OpportunityFormFields {...formOptions} hideStudentSections opportunityForm={form} updateOpportunityField={(field, value) => setForm((previous) => ({ ...previous, [field]: value }))} />
     <div className="oi-actions"><button disabled={busy || locked}>حفظ</button><button type="button" onClick={onCancel} disabled={busy}>إلغاء</button></div>
   </form>;
 }

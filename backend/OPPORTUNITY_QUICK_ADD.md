@@ -47,3 +47,13 @@ Endpoints (admin auth): `GET /api/admin/opportunities/link-check`,
 
 Tests: `node tests/opportunityQuickAdd.test.js` and
 `src/components/opportunityAdmin/OpportunityAdmin.test.jsx`.
+
+## Student-facing sections
+
+Opportunities carry optional `requirements[]`, `benefits[]` and `duration`
+next to the older free-text `note`. The detail view
+(`src/components/OpportunityDetailSections.jsx`) shows the full list of majors,
+then «عن الفرصة», «شروط التقديم», «مدة التدريب» and «مزايا التدريب». An older
+opportunity that only has `note` keeps its paragraph, or becomes a list when
+the note was typed as one. Quick add fills the new fields in plain editorial
+Arabic and strips emoji, markdown and list markers before the form is shown.

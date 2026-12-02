@@ -26,6 +26,18 @@ const fakeClient = (output) => ({ responses: { parse: async (request) => { fakeC
   assert.ok(fakeClient.last.input.includes("Reference date: 2026-12-01"));
   assert.equal(fakeClient.last.store, false);
 
+  // Accepted: conditions, benefits and duration arrive as clean separate points.
+  const styled = buildDraft({ ...parsed, note: "يعمل المتدرب مع فريق تقنية المعلومات.",
+    requirements: ["• طالب في الفصل الأخير ✅.", "2) معدل لا يقل عن 3.5 من 5!", "**إجادة Excel**", "طالب في الفصل الأخير", ""],
+    benefits: ["- مكافأة شهرية 🎉"], duration: "6 أشهر." }, { advert, cities, majors, now });
+  assert.deepEqual(styled.draft.requirements, ["طالب في الفصل الأخير", "معدل لا يقل عن 3.5 من 5", "إجادة Excel"]);
+  assert.deepEqual(styled.draft.benefits, ["مكافأة شهرية"]);
+  assert.equal(styled.draft.duration, "6 أشهر");
+  assert.equal(styled.draft.note, "يعمل المتدرب مع فريق تقنية المعلومات.");
+  // Rejected: missing or malformed lists never break the draft.
+  assert.deepEqual(buildDraft({ ...parsed, requirements: "نص", benefits: null }, { advert, cities, majors, now }).draft.requirements, []);
+  assert.equal(draft.duration, "");
+
   // Rejected: invented link/email, values outside the allowed lists, malformed dates.
   const invented = buildDraft({ ...parsed, applicationUrl: "https://evil.example/apply", applicationEmail: "made-up@example.com",
     cities: ["الرياض", "دبي"], majorCategories: ["الطب"], deadline: "15/12/2026", isCooperativeTraining: false },

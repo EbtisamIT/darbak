@@ -2038,6 +2038,13 @@ const markExpiredOpportunities = async () => {
   );
 };
 
+// One point per line; pasted bullets and numbering are stripped so the page renders its own.
+const normalizeOpportunityPoints = (value) =>
+  (Array.isArray(value) ? value : String(value || "").split(/\r?\n/))
+    .map((item) => String(item || "").replace(/^[\s\-–—•*·▪●○✓✔]+|^\s*\d+[.)\-]\s*/u, "").replace(/\s+/g, " ").trim().slice(0, 240))
+    .filter(Boolean)
+    .slice(0, 12);
+
 const sanitizeOpportunityPayload = (body = {}) => {
   const deadlineValue = body.deadline ? new Date(body.deadline) : undefined;
   const hasValidDeadline =
@@ -2105,6 +2112,10 @@ const sanitizeOpportunityPayload = (body = {}) => {
     logoUrl: (body.logoUrl || "").trim(),
     sourceUrl: (body.sourceUrl || "").trim(),
     note: (body.note || "").trim(),
+    // Only touched when the form sends them, so other writers never wipe them.
+    ...("requirements" in body ? { requirements: normalizeOpportunityPoints(body.requirements) } : {}),
+    ...("benefits" in body ? { benefits: normalizeOpportunityPoints(body.benefits) } : {}),
+    ...("duration" in body ? { duration: String(body.duration || "").replace(/\s+/g, " ").trim().slice(0, 80) } : {}),
     status,
     sourceType: ["admin", "visitor"].includes(body.sourceType)
       ? body.sourceType

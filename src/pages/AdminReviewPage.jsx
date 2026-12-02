@@ -234,6 +234,9 @@ const defaultOpportunityForm = {
   deadline: "",
   sourceUrl: "",
   note: "",
+  requirements: "",
+  benefits: "",
+  duration: "",
   status: "active",
   sourceType: "admin",
   submitterContact: "",
@@ -2812,6 +2815,9 @@ export default function AdminReviewPage() {
       sourceUrl: draft.sourceUrl || "",
       deadline: draft.deadline || "",
       note: draft.note || "",
+      requirements: (draft.requirements || []).join("\n"),
+      benefits: (draft.benefits || []).join("\n"),
+      duration: draft.duration || "",
     });
     setMessage("");
     window.setTimeout(() => {
@@ -2855,6 +2861,9 @@ export default function AdminReviewPage() {
       deadline: formatDateForInput(opportunity.deadline),
       sourceUrl: opportunity.sourceUrl || "",
       note: opportunity.note || "",
+      requirements: (opportunity.requirements || []).join("\n"),
+      benefits: (opportunity.benefits || []).join("\n"),
+      duration: opportunity.duration || "",
       status: opportunity.status || "active",
       sourceType: opportunity.sourceType || "admin",
       submitterContact: opportunity.submitterContact || "",

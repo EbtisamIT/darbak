@@ -100,6 +100,10 @@ const opportunitySchema = new mongoose.Schema(
       default: "",
       trim: true,
     },
+    // Shown to students as separate sections; older opportunities only have `note`.
+    requirements: { type: [String], default: undefined },
+    benefits: { type: [String], default: undefined },
+    duration: { type: String, trim: true },
     status: {
       type: String,
       enum: ["active", "draft", "expired"],

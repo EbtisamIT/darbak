@@ -88,6 +88,9 @@ function draftSchema(cityOptions, majorOptions) {
     applicationUrl: z.string(),
     applicationEmail: z.string(),
     note: z.string(),
+    requirements: z.array(z.string()),
+    benefits: z.array(z.string()),
+    duration: z.string(),
   });
 }
 
@@ -101,7 +104,11 @@ Use ONLY facts written in the advert. Never guess. Leave a string empty, a list 
 - trainingMode, targetAudience (women/men only if the advert restricts gender), hasReward (yes if a stipend/مكافأة is stated, no if it says unpaid).
 - deadline: YYYY-MM-DD only if an explicit closing date is written; resolve a missing year using the reference date; otherwise "".
 - applicationUrl: an application link copied exactly from the advert, else "". applicationEmail: an application email copied exactly, else "".
-- note: Arabic, at most 6 short lines, only from the advert: eligibility (المتطلبات), duration (المدة), start (البداية), how to apply (طريقة التقديم). No marketing or company history.`;
+- requirements: every eligibility condition in the advert, one condition per item, complete: academic level, GPA, graduation status, nationality, languages, skills, required documents, availability. Do not merge two conditions into one item and do not drop any. If the advert gives an application instruction the student must follow (e.g. what to write in the email subject, which file to attach), add it as the last item.
+- benefits: what the trainee gets, only if written (stipend amount, certificate, employment chance, transport, hours). One per item.
+- duration: training length and start if written, as a short phrase (e.g. "6 أشهر تبدأ في يناير 2027"), else "".
+- note: one or two plain Arabic sentences saying what the trainee will do or which department/track it is, only from the advert. "" if the advert says nothing beyond the fields above. Never repeat requirements, benefits, dates or how to apply here.
+Writing style for requirements, benefits, duration, note: write the way a careful Saudi university career-office editor would write a notice for students. Formal simple Arabic, short direct phrases, each item starts with a noun or verb and has no trailing full stop. Translate English adverts into natural Arabic, including majors and degree names (Industrial Engineering → الهندسة الصناعية); keep only organisation, product and tool names (SAP, Excel) in English. Prefer the wording a student expects: "طالب في الفصل الأخير", "معدل تراكمي لا يقل عن 3 من 4", "خطاب تدريب من الجامعة". No emoji, no hashtags, no decoration, no exclamation marks, no promotional adjectives, no greetings, and never mention the advert, the source, a summary or yourself.`;
 
 async function extractOpportunityDraft({ text, url, cityOptions = [], majorOptions = [] } = {}, { client, fetcher, now = new Date() } = {}) {
   const clean = (list) => (Array.isArray(list) ? [...new Set(list.map((v) => String(v).trim()).filter((v) => v && v.length <= 80))].slice(0, 200) : []);
@@ -116,7 +123,7 @@ async function extractOpportunityDraft({ text, url, cityOptions = [], majorOptio
   let parsed;
   try {
     const response = await client.responses.parse({
-      model: getModel(), store: false, max_output_tokens: 1200, instructions: INSTRUCTIONS,
+      model: getModel(), store: false, max_output_tokens: 2000, instructions: INSTRUCTIONS,
       input: `Reference date: ${now.toISOString().slice(0, 10)}\nAllowed cities: ${cities.join(" | ") || "(any)"}\nAllowed major categories: ${majors.join(" | ") || "(any)"}\n\nAdvert:\n${advert}`,
       text: { format: zodTextFormat(draftSchema(cities, majors), "opportunity_draft") },
     });
@@ -146,6 +153,9 @@ function buildDraft(parsed, { advert, sourceUrl = "", cities = [], majors = [], 
     deadline = parsed.deadline;
     if (deadline < now.toISOString().slice(0, 10)) warnings.push("الموعد النهائي المذكور في الإعلان قد انتهى. تأكدي قبل النشر.");
   }
+  // Editorial clean-up: students should read plain text, never chat-style decoration.
+  const tidy = (value, keepStop = false) => String(value || "").replace(/\p{Extended_Pictographic}|\uFE0F|[*_#`]+/gu, "").replace(/^[\s\-–—•·▪●○]+|^\s*\d+[.)\-]\s*/u, "").replace(/[ \t]+/g, " ").replace(keepStop ? /[!！]+$/u : /[.。!！]+$/u, "").trim();
+  const points = (list) => [...new Set((Array.isArray(list) ? list : []).map((v) => tidy(v).slice(0, 240)).filter(Boolean))].slice(0, 12);
   const pickFrom = (list, allowed) => [...new Set((list || []).filter((v) => !allowed.length || allowed.includes(v)))];
   const draft = {
     organizationName: String(parsed.organizationName || "").trim().slice(0, 160),
@@ -160,7 +170,10 @@ function buildDraft(parsed, { advert, sourceUrl = "", cities = [], majors = [], 
     applicationUrl,
     applicationMethod,
     sourceUrl,
-    note: String(parsed.note || "").trim().slice(0, 1200),
+    note: tidy(parsed.note, true).slice(0, 1200),
+    requirements: points(parsed.requirements),
+    benefits: points(parsed.benefits),
+    duration: tidy(parsed.duration).slice(0, 80),
   };
   if (!parsed.isCooperativeTraining) warnings.push("الإعلان لا يبدو تدريبًا تعاونيًا. راجعيه قبل النشر.");
   if (!draft.organizationName || !draft.title) warnings.push("لم أجد اسم الجهة أو عنوان الفرصة بوضوح. أكمليهما يدويًا.");
