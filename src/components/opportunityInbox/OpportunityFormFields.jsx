@@ -1,7 +1,7 @@
 import React from "react";
 
 // Shared verbatim fields for manual opportunities and Inbox drafts.
-export default function OpportunityFormFields({ opportunityForm, updateOpportunityField, adminColors, adminSelectStyle, MultiChipSelector, opportunityCityOptions, majorCategoryOptions, normalizeFormArray, ALL_SPECIALTIES_VALUE, getSpecialtiesForCategories, getCategoriesForSpecialties, opportunitySelectFields }) {
+export default function OpportunityFormFields({ opportunityForm, updateOpportunityField, adminColors, adminSelectStyle, MultiChipSelector, opportunityCityOptions, majorCategoryOptions, normalizeFormArray, ALL_SPECIALTIES_VALUE, getSpecialtiesForCategories, getCategoriesForSpecialties, opportunitySelectFields, hideStudentSections = false }) {
   return <>
             <div className="admin-edit-grid">
               {[
@@ -141,13 +141,55 @@ export default function OpportunityFormFields({ opportunityForm, updateOpportuni
               ))}
             </div>
 
+            {!hideStudentSections && (<>
             <label style={{ color: adminColors.textSoft, fontSize: "13px" }}>
-              ملاحظة للطلاب
+              شروط التقديم (شرط في كل سطر)
+              <textarea
+                value={opportunityForm.requirements || ""}
+                onChange={(e) => updateOpportunityField("requirements", e.target.value)}
+                rows={5}
+                placeholder={"طالب في الفصل الأخير\nمعدل لا يقل عن 3.5 من 5\nخطاب تدريب من الجامعة"}
+                style={{
+                  ...adminSelectStyle,
+                  lineHeight: 1.8,
+                }}
+              />
+            </label>
+
+            <label style={{ color: adminColors.textSoft, fontSize: "13px" }}>
+              مزايا التدريب (ميزة في كل سطر، اختياري)
+              <textarea
+                value={opportunityForm.benefits || ""}
+                onChange={(e) => updateOpportunityField("benefits", e.target.value)}
+                rows={2}
+                placeholder={"مكافأة شهرية\nشهادة إتمام التدريب"}
+                style={{
+                  ...adminSelectStyle,
+                  lineHeight: 1.8,
+                }}
+              />
+            </label>
+
+            <label style={{ color: adminColors.textSoft, fontSize: "13px" }}>
+              مدة التدريب وبدايته (اختياري)
+              <input
+                value={opportunityForm.duration || ""}
+                onChange={(e) => updateOpportunityField("duration", e.target.value)}
+                maxLength={80}
+                placeholder="مثال: 6 أشهر تبدأ في يناير 2027"
+                style={adminSelectStyle}
+              />
+            </label>
+
+            </>)}
+
+            <label style={{ color: adminColors.textSoft, fontSize: "13px" }}>
+              {hideStudentSections ? "ملاحظة للطلاب" : "نبذة عن الفرصة"}
               <textarea
                 value={opportunityForm.note || ""}
                 onChange={(e) => updateOpportunityField("note", e.target.value)}
                 rows={3}
-                placeholder="مثال: تأكدي من شروط الجهة قبل التقديم."
+                placeholder="مثال: يعمل المتدرب مع فريق المراجعة الداخلية على مشاريع فعلية."
                 style={{
                   ...adminSelectStyle,
                   lineHeight: 1.8,
