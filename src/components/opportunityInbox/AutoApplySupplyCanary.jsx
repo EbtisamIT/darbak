@@ -87,6 +87,9 @@ export default function AutoApplySupplyCanary({ password }) {
       </div>
       {busy && <p role="status">جارٍ العمل على اختبار التوريد…</p>}
       {error && <p role="alert">{error}</p>}
+      {report?.supply && <p>إجمالي التوريد: {report.supply.total} · موثّق: {report.supply.statuses.VERIFIED || 0}
+        {" · "}مؤهل: {report.supply.eligible} · مرجّح: {report.supply.statuses.LIKELY || 0}
+        {" · "}يحتاج مراجعة: {report.supply.statuses.NEEDS_REVIEW || 0} · أعضاء المجموعة التجريبية: {report.pilotAllowlisted}</p>}
       {shadow && <section aria-label="ملخص التوريد اليومي">
         <h3>التوريد الداخلي · {shadow.daily.date}</h3>
         <p>المخزون الموثّق المؤهل · {shadow.verifiedEligibleSupplyCount}</p>

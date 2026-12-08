@@ -11,6 +11,20 @@ import "./AutoApplyPage.css";
 const blank = { educationLevel: "", major: "", customMajor: "", preferredFields: [], customField: "",
   preferredCities: [], allowRemote: false, trainingTypes: [], trainingStartDate: "", trainingDuration: "",
   excludedCompanyIds: [], resumeSource: "", resumeSnapshotId: "", mode: "review_first", paused: false };
+const recommendationGroups = [
+  ["eligible", "مناسب لاختياراتك"],
+  ["needs_review", "يحتاج مراجعتك"],
+  ["not_eligible", "خيارات إضافية"],
+];
+const channelLabel = { EMAIL: "بريد إلكتروني", EXTERNAL_FORM: "نموذج خارجي",
+  COMPANY_PORTAL: "بوابة الجهة", DARBAK_APPLICATION: "التقديم عبر دربك" };
+const reviewVersion = (item) => item.supplyContentHash ? {
+  supplyContentHash: item.supplyContentHash,
+  supplyClassificationHash: item.supplyClassificationHash,
+  supplyChannelId: item.channelId,
+  reviewResumeId: item.resumeSnapshotId,
+} : {};
+const documentLabel = { resume: "السيرة الذاتية", academic_transcript: "السجل الأكاديمي", training_letter: "خطاب التدريب" };
 const statusText = { ready_for_review: "جاهز للتقديم", approved: "اعتمدتِ المسودة", sent: "تم التقديم",
   needs_action: "تحتاج خطوة منك", skipped: "تم تخطيها", failed: "تعذر تجهيزها" };
 const educationOptions = [["diploma", "دبلوم"], ["bachelor", "بكالوريوس"], ["master", "ماجستير"], ["other", "مؤهل آخر"]];
@@ -66,6 +80,7 @@ export default function AutoApplyPage() {
   const [testSendResult, setTestSendResult] = useState(null);
   const [pilot, setPilot] = useState(disabledPilot);
   const [feedbackReason, setFeedbackReason] = useState("");
+  const [selectedDestination, setSelectedDestination] = useState(null);
   const [selectedPackage, setSelectedPackage] = useState(null);
   const [editor, setEditor] = useState({ subject: "", body: "" });
   const [message, setMessage] = useState("");
@@ -123,11 +138,46 @@ export default function AutoApplyPage() {
   const saveProfile = () => run(async () => {
     await axios.put(`${API_BASE_URL}/api/auto-apply/profile`, profile, { headers });
   }, "حُفظت اختياراتك.");
-  const createPackages = () => run(async () => {
-    await axios.post(`${API_BASE_URL}/api/auto-apply/packages/sync`, {}, { headers });
-  }, "جُهزت طلبات المراجعة. لن يُرسل شيء قبل اعتمادك الصريح.");
+  const openPackage = (item) => {
+    setSelectedPackage(item);
+    setEditor({ subject: item.subject, body: item.body });
+    setTestSendResult(null);
+  };
+  const reviewMatch = (match) => {
+    if (match.channelType !== "EMAIL") {
+      setSelectedDestination({ ...match, opened: false });
+      return;
+    }
+    return run(async () => {
+      const { data } = await axios.post(`${API_BASE_URL}/api/auto-apply/packages/sync`,
+        { supplyId: match.supplyId }, { headers });
+      openPackage(data.package);
+    }, "");
+  };
+  const openDestination = async () => {
+    // The user gesture must create the tab before the authenticated freshness check.
+    const tab = window.open("about:blank", "_blank");
+    if (!tab) { setMessage("اسمحي بفتح نافذة التقديم ثم حاولي مرة أخرى."); return; }
+    tab.opener = null;
+    await run(async () => {
+      try {
+        const { data } = await axios.post(`${API_BASE_URL}/api/auto-apply/matches/${selectedDestination.supplyId}/action`,
+          { action: "open" }, { headers });
+        tab.location.replace(data.url);
+        setSelectedDestination((current) => current ? { ...current, opened: true } : null);
+      } catch (error) {
+        tab.close();
+        throw error;
+      }
+    }, "");
+  };
+  const confirmExternal = () => run(async () => {
+    await axios.post(`${API_BASE_URL}/api/auto-apply/matches/${selectedDestination.supplyId}/action`,
+      { action: "track" }, { headers });
+    setSelectedDestination(null);
+  }, "أُضيف الطلب إلى تقديماتك.");
   const act = (item, action, extra = {}) => run(async () => {
-    await axios.patch(`${API_BASE_URL}/api/auto-apply/packages/${item._id}`, { action, ...extra }, { headers });
+    await axios.patch(`${API_BASE_URL}/api/auto-apply/packages/${item._id}`, { action, ...extra, ...reviewVersion(item) }, { headers });
     setSelectedPackage(null);
   }, action === "approve" ? "اعتمدتِ الرسالة. لم يُرسل أي بريد بعد." : "حُفظ اختيارك.");
   const downloadResume = () => run(async () => {
@@ -155,7 +205,7 @@ export default function AutoApplyPage() {
     setBusy(true); setMessage(""); setTestSendResult(null);
     try {
       const { data } = await axios.post(`${API_BASE_URL}/api/auto-apply/packages/${selectedPackage._id}/send`,
-        editor, { headers });
+        { ...editor, ...reviewVersion(selectedPackage) }, { headers });
       setTestSendResult(data);
       setMessage("تم التقديم بنجاح ✓");
       await load();
@@ -223,14 +273,23 @@ export default function AutoApplyPage() {
           onConnect={connectGmail} onDisconnect={disconnectGmail} />
         <p>الربط وحده لا يرسل أي رسالة. ستراجعين كل طلب قبل الإرسال.</p>
       </section><section className="auto-apply-panel"><h2>٣ · معاينة المطابقة</h2>
-        <p>الجهات الجديدة الموثقة تدخل المعاينة تلقائيًا. غياب التخصص أو المدينة في دليل الجهة لا يعني تطابقًا مؤكدًا.</p>
-        <strong>{matches.filter((item) => item.eligibility === "eligible").length} مطابقة مؤكدة · {matches.filter((item) => item.eligibility === "needs_review").length} تحتاج مراجعة</strong>
-        <div className="auto-apply-match-list">{matches.map((item) => <article key={item.targetKey}><h3>{item.company}</h3>
-          <p>{item.title} · {item.cities?.join("، ") || (item.remote ? "عن بُعد" : "المدينة غير محددة")}</p>
-          <span>{item.eligibility === "eligible" ? "مطابقة موثقة" : "الأهلية غير مؤكدة"}</span>
-          <ul>{[...item.reasons, ...item.blockers].map((reason) => <li key={reason}>{reason}</li>)}</ul>
-        </article>)}{matches.length === 0 && <p>لا توجد قنوات موثقة مناسبة لاختياراتك حاليًا.</p>}</div>
-        <button disabled={busy || !profile.resumeSnapshotId || profile.paused} onClick={createPackages}>تجهيز طلبات المراجعة تجريبيًا</button>
+        {matches.length === 0 && <><p>ما لقينا فرصًا موثقة تناسب اختياراتك حاليًا.</p>
+          <p>دربك يبحث باستمرار عن فرص جديدة، وبتظهر لك هنا عند توفر فرصة مناسبة.</p></>}
+        {recommendationGroups.map(([tier, label]) => {
+          const group = matches.filter((item) => item.eligibility === tier);
+          if (!group.length) return null;
+          return <div key={tier}><h3>{label}</h3><div className="auto-apply-match-list">{group.map((item) =>
+            <article key={item.targetKey}>
+              <h4>{item.company}</h4>
+              <p>{item.title} · {item.cities?.join("، ") || (item.remote ? "عن بُعد" : "المدينة غير محددة")}</p>
+              <p>{channelLabel[item.channelType]}{item.deadline && ` · آخر موعد ${new Date(item.deadline).toLocaleDateString("ar-SA", { timeZone: "Asia/Riyadh" })}`}</p>
+              <details><summary>ليش ظهرت لي؟</summary>
+                <ul>{[...item.reasons, ...item.blockers].map((reason) => <li key={reason}>{reason}</li>)}</ul>
+              </details>
+              <button disabled={busy || (item.channelType === "EMAIL" && (!profile.resumeSnapshotId || profile.paused))}
+                onClick={() => reviewMatch(item)}>راجع التقديم</button>
+            </article>)}</div></div>;
+        })}
       </section></div></div>
     <section className="auto-apply-panel auto-apply-dashboard"><h2>لوحة التقديم</h2>
       <div className="auto-apply-stats">{[["فرص مناسبة", matches.filter((item) => item.eligibility === "eligible").length], ["جاهزة للمراجعة", packageCount("ready_for_review")],
@@ -238,15 +297,25 @@ export default function AutoApplyPage() {
           <div key={label}><strong>{count}</strong><span>{label}</span></div>)}</div>
       <p className="auto-apply-status">Auto Apply {profile.paused || !pilot.realSendEnabled ? "متوقف" : "Pilot يعمل بالمراجعة أولًا"}</p>
       <div className="auto-apply-package-list">{packages.map((item) => <article key={item._id}>
-        <div><h3>{matches.find((match) => match.targetKey === item.targetKey)?.company || "جهة تدريب"}</h3>
+        <div><h3>{item.company || matches.find((match) => match.targetKey === item.targetKey)?.company || "جهة تدريب"}</h3>
           <span>{statusText[item.status] || item.status}</span></div>
         <p>طريقة التقديم: بريد إلكتروني · {item.matchedFields?.join("، ") || "المجال غير محدد"}</p>
         <p>السيرة: نسخة أساسية محفوظة · {item.matchReasons?.join(" · ") || item.blockers?.join(" · ")}</p>
-        <button className="secondary" onClick={() => { setSelectedPackage(item); setEditor({ subject: item.subject, body: item.body }); setTestSendResult(null); }}>مراجعة الرسالة</button>
+        <button className="secondary" onClick={() => openPackage(item)}>مراجعة الرسالة</button>
         {item.status !== "skipped" && <button className="secondary" disabled={busy} onClick={() => act(item, "skip")}>تخطي</button>}
         {item.companyId && item.status !== "skipped" && <button className="secondary" disabled={busy} onClick={() => act(item, "exclude")}>استبعاد الجهة</button>}
       </article>)}{packages.length === 0 && <p>احفظي الملف والسيرة ثم جهزي الطلبات لرؤية المسودات هنا.</p>}</div>
     </section>
+    {selectedDestination && <div className="auto-apply-overlay" onClick={() => setSelectedDestination(null)}>
+      <section className="auto-apply-review" role="dialog" aria-modal="true" aria-label="راجع التقديم" onClick={(event) => event.stopPropagation()}>
+        <button className="secondary" onClick={() => setSelectedDestination(null)}>إغلاق</button>
+        <h2>{selectedDestination.company}</h2>
+        <p>{selectedDestination.title} · {channelLabel[selectedDestination.channelType]}</p>
+        <button disabled={busy} onClick={openDestination}>فتح التقديم</button>
+        {selectedDestination.opened && selectedDestination.channelType !== "DARBAK_APPLICATION" &&
+          <button className="secondary" disabled={busy} onClick={confirmExternal}>تم التقديم</button>}
+      </section>
+    </div>}
     {selectedPackage && <div className="auto-apply-overlay" onClick={() => setSelectedPackage(null)}><section className="auto-apply-review" role="dialog" aria-modal="true" aria-label="مراجعة طلب التقديم" onClick={(event) => event.stopPropagation()}>
       <button className="secondary" onClick={() => setSelectedPackage(null)}>إغلاق</button><h2>راجعي رسالة التقديم</h2>
       {!pilot.firstSendConfirmed && pilot.realSendEnabled && <div className="auto-apply-test-warning"><strong>قبل أول إرسال</strong>
@@ -255,10 +324,13 @@ export default function AutoApplyPage() {
         <button disabled={busy} onClick={confirmFirstSend}>فهمت وأؤكد</button></div>}
       <dl className="auto-apply-review-details">
         <div><dt>الجهة</dt><dd>{selectedPackage.company || "جهة تدريب"}</dd></div>
-        <div><dt>سبب المطابقة</dt><dd>{selectedPackage.matchReasons?.slice(0, 3).join(" · ") || "مناسب لاختياراتك"}</dd></div>
+        <div><dt>سبب المطابقة</dt><dd>{[...(selectedPackage.matchReasons || []), ...(selectedPackage.blockers || [])].slice(0, 3).join(" · ") || "تفاصيل المطابقة غير متاحة"}</dd></div>
         <div><dt>البريد الأصلي للجهة</dt><dd dir="ltr">{selectedPackage.originalTargetEmail || "غير متاح"}</dd></div>
         <div><dt>السيرة المستخدمة</dt><dd>{selectedPackage.resumeFilename || "resume.pdf"}</dd></div>
-        <div><dt>المرفقات</dt><dd>السيرة الذاتية فقط</dd></div>
+        <div><dt>المرفقات</dt><dd>السيرة الذاتية</dd></div>
+        {selectedPackage.requiredDocuments?.some((document) => document !== "resume") &&
+          <div><dt>مستندات إضافية مطلوبة</dt><dd>{selectedPackage.requiredDocuments.filter((document) => document !== "resume")
+            .map((document) => documentLabel[document] || document).join("، ")}</dd></div>}
       </dl>
       <label>عنوان الرسالة<input value={editor.subject} onChange={(event) => setEditor({ ...editor, subject: event.target.value })} /></label>
       <label>رسالة التقديم<textarea rows="9" value={editor.body} onChange={(event) => setEditor({ ...editor, body: event.target.value })} /></label>
@@ -274,7 +346,7 @@ export default function AutoApplyPage() {
           </select><button disabled={!feedbackReason} onClick={() => submitFeedback(false)}>👎 مو مناسب</button></div>
       </div>}
       <div className="auto-apply-actions"><button disabled={busy} onClick={() => act(selectedPackage, "edit", editor)}>حفظ التعديل</button>
-        {selectedPackage.status !== "approved" && selectedPackage.status !== "sent" && <button disabled={busy || selectedPackage.eligibility !== "eligible"}
+        {selectedPackage.status !== "approved" && selectedPackage.status !== "sent" && <button disabled={busy || selectedPackage.eligibility !== "eligible" || selectedPackage.status === "needs_action"}
           onClick={() => act(selectedPackage, "approve", editor)}>اعتماد الرسالة</button>}
         {selectedPackage.status === "approved" && <button disabled={busy || !pilot.realSendEnabled || !pilot.firstSendConfirmed || Boolean(testSendResult)}
           onClick={sendPackageReal}>إرسال التقديم</button>}

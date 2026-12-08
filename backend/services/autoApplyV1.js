@@ -52,6 +52,10 @@ function isCurrentVerifiedChannel(channel, now = new Date()) {
 
 function evaluateChannel(profile, channel, opportunity = null, alreadyApplied = false, now = new Date()) {
   if (!isCurrentVerifiedChannel(channel, now)) return null;
+  return evaluatePreferences(profile, channel, opportunity, alreadyApplied, now);
+}
+
+function evaluatePreferences(profile, channel, opportunity, alreadyApplied, now) {
   const companyId = String(channel.companyId || channel.companyNormalized || channel.company || "");
   if (profile.excludedCompanyIds?.includes(companyId) || alreadyApplied) return null;
   const target = opportunity || {};
@@ -111,4 +115,4 @@ function applicationMessage({ profile, channel, opportunity, studentName }) {
   };
 }
 
-module.exports = { FIELD_OPTIONS, COMMON_FIELDS, PACKAGE_STATUSES, validateProfile, isCurrentVerifiedChannel, evaluateChannel, applicationMessage };
+module.exports = { FIELD_OPTIONS, COMMON_FIELDS, PACKAGE_STATUSES, validateProfile, isCurrentVerifiedChannel, evaluateChannel, evaluatePreferences, applicationMessage };

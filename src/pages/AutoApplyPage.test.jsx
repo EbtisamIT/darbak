@@ -14,7 +14,7 @@ jest.mock("../features/resume/ResumePdfDocument", () => () => null);
 const profile = { educationLevel: "bachelor", major: "نظم المعلومات", preferredFields: ["تحليل البيانات"],
   preferredCities: ["الرياض"], resumeSource: "uploaded", resumeSnapshotId: "asset-1", mode: "review_first", paused: false };
 const match = { targetKey: "company:1:evergreen_training", company: "جهة اختبار", title: "تقديم تدريب عام", cities: ["الرياض"],
-  applicationMethod: "email", eligibility: "eligible", matchedFields: ["تحليل البيانات"], reasons: ["مدينة التدريب ضمن مدنك المختارة"], blockers: [] };
+  supplyId: "supply-1", channelType: "EMAIL", eligibility: "eligible", matchedFields: ["تحليل البيانات"], reasons: ["مدينة التدريب ضمن مدنك المختارة"], blockers: [] };
 const packageItem = { _id: "package-1", ...match, status: "ready_for_review", subject: "طلب تدريب تعاوني", body: "رسالة خاصة للجهة",
   matchReasons: match.reasons, resumeSnapshotId: "asset-1", originalTargetEmail: "training@company.example",
   resumeFilename: "student-cv.pdf" };
@@ -84,7 +84,7 @@ test("shows setup, verified match reasons, a base CV, and a review-first draft w
   expect(await screen.findByText(/الإرسال الحقيقي متوقف حاليًا/)).toBeInTheDocument();
   expect(screen.getByText("مجالات التدريب التي تهمك")).toBeInTheDocument();
   expect(screen.getByText(/السيرة المختارة: PDF مرفوع/)).toBeInTheDocument();
-  expect(screen.getByText("مطابقة موثقة")).toBeInTheDocument();
+  expect(screen.getByText("مناسب لاختياراتك")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "مراجعة الرسالة" }));
   expect(screen.getByRole("dialog", { name: "مراجعة طلب التقديم" })).toBeInTheDocument();
   expect(screen.getByDisplayValue("رسالة خاصة للجهة")).toBeInTheDocument();
@@ -92,4 +92,40 @@ test("shows setup, verified match reasons, a base CV, and a review-first draft w
   await waitFor(() => expect(axios.patch).toHaveBeenCalledWith(expect.stringContaining("package-1"),
     expect.objectContaining({ action: "approve" }), expect.any(Object)));
   expect(axios.post).not.toHaveBeenCalled();
+});
+
+test("opens the existing email package for the selected verified supply", async () => {
+  axios.post.mockResolvedValueOnce({ data: { package: packageItem } });
+  render(<AutoApplyPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "راجع التقديم" }));
+  expect(await screen.findByRole("dialog", { name: "مراجعة طلب التقديم" })).toBeInTheDocument();
+  expect(axios.post).toHaveBeenLastCalledWith(expect.stringContaining("/packages/sync"),
+    { supplyId: "supply-1" }, expect.any(Object));
+});
+
+test.each(["EXTERNAL_FORM", "COMPANY_PORTAL", "DARBAK_APPLICATION"])("%s uses a verified navigation without submitting", async (channelType) => {
+  jest.clearAllMocks();
+  const { get } = axios;
+  const original = get.getMockImplementation();
+  get.mockImplementation((url, ...rest) => url.endsWith("/matches")
+    ? Promise.resolve({ data: { matches: [{ ...match, channelType }] } }) : original(url, ...rest));
+  const url = channelType === "DARBAK_APPLICATION" ? "/apply/qa" : "https://company.example/apply";
+  const popup = { location: { replace: jest.fn() }, close: jest.fn() };
+  const open = jest.spyOn(window, "open").mockImplementation(() => popup);
+  try {
+    axios.post.mockResolvedValueOnce({ data: { url } });
+    render(<AutoApplyPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "راجع التقديم" }));
+    expect(axios.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "فتح التقديم" }));
+    await waitFor(() => expect(popup.location.replace).toHaveBeenCalledWith(url));
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    if (channelType === "DARBAK_APPLICATION") {
+      expect(screen.queryByRole("button", { name: "تم التقديم" })).not.toBeInTheDocument();
+    } else {
+      fireEvent.click(await screen.findByRole("button", { name: "تم التقديم" }));
+      await waitFor(() => expect(axios.post).toHaveBeenLastCalledWith(expect.stringContaining("/matches/supply-1/action"),
+        { action: "track" }, expect.any(Object)));
+    }
+  } finally { open.mockRestore(); }
 });

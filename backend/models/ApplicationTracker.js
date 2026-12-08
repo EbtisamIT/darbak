@@ -18,7 +18,7 @@ const applicationTrackerSchema = new mongoose.Schema(
   {
     studentId: { type: mongoose.Schema.Types.ObjectId, ref: "users", required: true, index: true },
     normalizedEmail: { type: String, default: "", trim: true, lowercase: true, index: true },
-    opportunityId: { type: mongoose.Schema.Types.ObjectId, ref: "opportunities", required() { return !["manual", "auto_apply_email"].includes(this.sourceType); }, index: true },
+    opportunityId: { type: mongoose.Schema.Types.ObjectId, ref: "opportunities", required() { return !["manual", "auto_apply_email"].includes(this.sourceType) && !this.autoApplySupplyKey; }, index: true },
     companyName: { type: String, required: true, trim: true, maxlength: 180 },
     roleTitle: { type: String, default: "", trim: true, maxlength: 180 },
     city: { type: String, default: "", trim: true, maxlength: 120 },
@@ -35,6 +35,7 @@ const applicationTrackerSchema = new mongoose.Schema(
     followUpSentAt: { type: Date, default: null },
     followUpDismissedAt: { type: Date, default: null },
     note: { type: String, default: "", maxlength: 500 },
+    autoApplySupplyKey: { type: String, default: undefined },
     autoApplySendId: { type: mongoose.Schema.Types.ObjectId, ref: "AutoApplySend", default: null },
     autoApplyPackageId: { type: mongoose.Schema.Types.ObjectId, ref: "AutoApplyPackage", default: null },
     isTest: { type: Boolean, default: false, index: true },
@@ -53,6 +54,10 @@ applicationTrackerSchema.index({ opportunityId: 1, studentId: 1 }, {
   unique: true,
   name: "tracker_student_opportunity_v2",
   partialFilterExpression: { opportunityId: { $type: "objectId" } },
+});
+
+applicationTrackerSchema.index({ studentId: 1, autoApplySupplyKey: 1 }, {
+  unique: true, partialFilterExpression: { autoApplySupplyKey: { $type: "string" } },
 });
 
 applicationTrackerSchema.index({ createdAt: -1 });

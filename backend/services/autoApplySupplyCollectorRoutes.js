@@ -3,6 +3,8 @@ const mongoose = require("mongoose");
 const Supply = require("../models/AutoApplySupply");
 const { runAutoApplySupplyDiscovery, mongoRuns } = require("./autoApplySupplyCollector");
 const { canaryEnvironment, canaryReadiness, canaryAudit, priorCanaryIds, repairCanaryIdentities } = require("./autoApplySupplyCanary");
+const { eligibleSupplyFilter } = require("./autoApplySupply");
+const { pilotUserIds } = require("./autoApplyPilot");
 const { shadowSupplyReport } = require("./autoApplySupplyShadowReport");
 const { runAutoApplySupplyVerificationSweep } = require("./autoApplySupplyVerification");
 const { classifySupplyBatch, classifierSettings } = require("./autoApplySupplyClassifier");
@@ -17,6 +19,14 @@ function validSchedulerToken(header, secret) {
 function mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
   env = process.env, isConnected = () => mongoose.connection.readyState === 1,
   run = runAutoApplySupplyDiscovery, sweep = runAutoApplySupplyVerificationSweep, reports = mongoRuns(), shadowReport = shadowSupplyReport,
+  countSupply = async () => {
+    const [byStatus, eligible] = await Promise.all([
+      Supply.aggregate([{ $group: { _id: "$verificationStatus", count: { $sum: 1 } } }]),
+      Supply.countDocuments(eligibleSupplyFilter()),
+    ]);
+    return { total: byStatus.reduce((sum, row) => sum + row.count, 0), eligible,
+      statuses: Object.fromEntries(byStatus.map((row) => [row._id, row.count])) };
+  },
   auditCanary = canaryAudit, probeClassifier = classifySupplyBatch, repairIdentities = repairCanaryIdentities,
   getClassification = (id) => Supply.findById(id).select("companyName opportunityTitle sourceType sourceUrl evidenceText emailEvidenceText applicationEvidenceText pageTitle verificationStatus verificationReason classifiedAt classifierVersion classificationHash classification").lean(),
 } = {}) {
@@ -97,8 +107,9 @@ function mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
   });
   app.get("/api/admin/auto-apply-supply/canary", canaryEnabled, requireAdmin, ready, async (_req, res) => {
     try {
-      const rows = await reports.canaries();
-      res.json({ readiness: canaryReadiness(env, rows), runs: await Promise.all(rows.map(auditCanary)) });
+      const [rows, supply] = await Promise.all([reports.canaries(), countSupply()]);
+      res.json({ readiness: canaryReadiness(env, rows), supply, pilotAllowlisted: pilotUserIds(env).length,
+        runs: await Promise.all(rows.map(auditCanary)) });
     } catch {
       res.status(503).json({ error: "CANARY_REPORT_UNAVAILABLE" });
     }

@@ -6,6 +6,8 @@ const Resume = require("../models/AutoApplyResume");
 const Package = require("../models/AutoApplyPackage");
 const Channel = require("../models/AutoApplyEmailChannel");
 const Opportunity = require("../models/Opportunity");
+const { discoverSupply, eligibleRecord, supplyTarget, matchSupply,
+  recordExternalApplication, recommendationMetric } = require("./autoApplySupplyRecommendations");
 const Tracker = require("../models/ApplicationTracker");
 const Reward = require("../models/ExperienceResumeReward");
 const RewardSnapshot = require("../models/ExperienceResumeSnapshot");
@@ -14,8 +16,7 @@ const AutoApplySend = require("../models/AutoApplySend");
 const AutoApplyDocument = require("../models/AutoApplyDocument");
 const AutoApplyMatchFeedback = require("../models/AutoApplyMatchFeedback");
 const AutoApplyPilotQuota = require("../models/AutoApplyPilotQuota");
-const { normalizeCompanyComparable } = require("./companyDirectorySeeds");
-const { FIELD_OPTIONS, COMMON_FIELDS, validateProfile, evaluateChannel, applicationMessage, isCurrentVerifiedChannel } = require("./autoApplyV1");
+const { FIELD_OPTIONS, COMMON_FIELDS, validateProfile, applicationMessage } = require("./autoApplyV1");
 const { safeAccount } = require("./autoApplyGmailOAuth");
 const { sendRealApplicationMessage } = require("./autoApplyGmailSend");
 const { applicationDraft, selectedResumeAttachment } = require("./autoApplyPackageTestSend");
@@ -28,6 +29,23 @@ const router = express.Router();
 const dryRun = () => process.env.AUTO_APPLY_DRY_RUN !== "false";
 const safeError = (res, error) => res.status(error.status || 500).json({ error: error.status ? error.message : "تعذر إكمال الطلب حاليًا." });
 const validId = (value) => mongoose.isValidObjectId(value);
+async function packageTarget(item) {
+  if (item.supplyContentHash) {
+    return supplyTarget(await eligibleRecord(item.channelId, item.supplyContentHash, item.supplyClassificationHash || null));
+  }
+  const [channel, opportunity] = await Promise.all([
+    Channel.findById(item.channelId).lean(),
+    item.opportunityId ? Opportunity.findById(item.opportunityId).lean() : null,
+  ]);
+  return { channel, opportunity };
+}
+
+function isCurrentReview(item, body) {
+  return !item.supplyContentHash || (body?.supplyContentHash === item.supplyContentHash &&
+    (body?.supplyClassificationHash || null) === (item.supplyClassificationHash || null) &&
+    body?.supplyChannelId === String(item.channelId) && body?.reviewResumeId === String(item.resumeSnapshotId));
+}
+
 const validPdf = (bytes) => Buffer.isBuffer(bytes) && bytes.length > 8 && bytes.length <= 5 * 1024 * 1024 &&
   bytes.subarray(0, 5).toString() === "%PDF-" && bytes.includes(Buffer.from("%%EOF"));
 
@@ -38,22 +56,23 @@ router.get("/me", async (req, res) => {
       Package.find({ userId: req.autoApplyUser._id }).sort({ createdAt: -1 }).lean(),
       ConnectedEmailAccount.findOne({ userId: req.autoApplyUser._id, provider: "gmail" }).lean(),
     ]);
-    const channelIds = packages.map((item) => item.channelId);
-    const resumeIds = packages.map((item) => item.resumeSnapshotId);
-    const [channels, resumes] = await Promise.all([
-      Channel.find({ _id: { $in: channelIds } }).select("company email channelType").lean(),
-      Resume.find({ _id: { $in: resumeIds }, userId: req.autoApplyUser._id }).select("filename sha256").lean(),
+    const [targets, resumes] = await Promise.all([
+      Promise.all(packages.map((item) => item.supplyContentHash || ["sent", "skipped"].includes(item.status)
+        ? packageTarget(item) : null)),
+      Resume.find({ _id: { $in: packages.map((item) => item.resumeSnapshotId) }, userId: req.autoApplyUser._id }).select("filename sha256").lean(),
     ]);
-    const channelById = new Map(channels.map((item) => [String(item._id), item]));
     const resumeById = new Map(resumes.map((item) => [String(item._id), item]));
-    const safePackages = packages.map((item) => ({ ...item,
-      company: channelById.get(String(item.channelId))?.company || "جهة تدريب",
-      originalTargetEmail: channelById.get(String(item.channelId))?.email || "",
-      channelType: channelById.get(String(item.channelId))?.channelType || "unknown",
-      resumeFilename: resumeById.get(String(item.resumeSnapshotId))?.filename || "resume.pdf",
-    }));
+    const safePackages = packages.flatMap((item, index) => {
+      const target = targets[index];
+      if (!target?.channel && !["sent", "skipped"].includes(item.status)) return [];
+      return [{ ...item, company: target?.channel?.company || item.supplyCompany || "جهة تدريب",
+        opportunityTitle: target?.opportunity?.title || item.supplyTitle,
+        originalTargetEmail: target?.channel?.email || "",
+        requiredDocuments: target?.requiredDocuments || [],
+        resumeFilename: resumeById.get(String(item.resumeSnapshotId))?.filename || "resume.pdf" }];
+    });
     const counts = Object.fromEntries(["ready_for_review", "approved", "sent", "needs_action", "skipped"].map((status) =>
-      [status, packages.filter((item) => item.status === status).length]));
+      [status, safePackages.filter((item) => item.status === status).length]));
     const testMode = { enabled: false, recipient: "" };
     const limits = pilotLimits();
     res.json({ profile, packages: safePackages, counts, dryRun: dryRun(), fields: FIELD_OPTIONS,
@@ -124,36 +143,13 @@ router.get("/resume/:id/pdf", async (req, res) => {
   } catch (error) { safeError(res, error); }
 });
 
-async function discover(userId, profile) {
-  const now = new Date();
-  const channels = await Channel.find({ verificationStatus: "verified", acceptsTrainingApplications: true,
-    channelType: { $in: ["active_opportunity", "evergreen_training"] }, $or: [{ expiresAt: null }, { expiresAt: { $gte: now } }] }).lean();
-  const activeIds = channels.filter((item) => item.channelType === "active_opportunity" && validId(item.activeOpportunityId)).map((item) => item.activeOpportunityId);
-  const opportunities = await Opportunity.find({ _id: { $in: activeIds }, status: "active" }).lean();
-  const byId = new Map(opportunities.map((item) => [String(item._id), item]));
-  const tracked = await Tracker.find({ studentId: userId }).select("opportunityId companyName").lean();
-  const applied = new Set(tracked.map((item) => String(item.opportunityId)).filter(Boolean));
-  const appliedCompanies = new Set(tracked.map((item) => normalizeCompanyComparable(item.companyName)).filter(Boolean));
-  const proposed = channels.flatMap((channel) => {
-    const opportunity = channel.channelType === "active_opportunity" ? byId.get(String(channel.activeOpportunityId)) : null;
-    if (channel.channelType === "active_opportunity" && !opportunity) return [];
-    const result = evaluateChannel(profile, channel, opportunity,
-      Boolean((opportunity && applied.has(String(opportunity._id))) || appliedCompanies.has(channel.companyNormalized)), now);
-    if (!result || result.eligibility === "not_eligible") return [];
-    const companyKey = String(channel.companyId || channel.companyNormalized || channel.company);
-    const targetKey = `company:${companyKey}:${opportunity ? "active_opportunity" : "evergreen_training"}`;
-    return [{ targetKey, companyKey, channelId: channel._id, companyId: channel.companyId || null, opportunityId: opportunity?._id || null,
-      company: channel.company, title: opportunity?.title || "تقديم تدريب عام", cities: channel.cities || [], remote: channel.remote,
-      applicationMethod: "email", channelType: channel.channelType, ...result }];
-  }).sort((a, b) => (a.eligibility === "eligible" ? 0 : 1) - (b.eligibility === "eligible" ? 0 : 1) || a.company.localeCompare(b.company, "ar"));
-  return [...new Map(proposed.map((item) => [item.targetKey, item])).values()];
-}
-
 router.get("/matches", async (req, res) => {
   try {
     const profile = await Profile.findOne({ userId: req.autoApplyUser._id }).lean();
     if (!profile) return res.json({ matches: [], dryRun: dryRun() });
-    res.json({ matches: await discover(req.autoApplyUser._id, profile), dryRun: dryRun() });
+    const matches = await discoverSupply(req.autoApplyUser, profile);
+    recommendationMetric("recommendations_generated", matches.length);
+    res.json({ matches, dryRun: dryRun() });
   } catch (error) { safeError(res, error); }
 });
 
@@ -166,25 +162,58 @@ router.post("/packages/sync", async (req, res) => {
       AutoApplyDocument.find({ userId: req.autoApplyUser._id }).lean(),
     ]);
     if (!asset) return res.status(400).json({ error: "السيرة المختارة غير متاحة." });
-    const matches = await discover(req.autoApplyUser._id, profile);
-    const created = [];
-    for (const match of matches) {
-      const channel = await Channel.findById(match.channelId).lean();
-      if (!isCurrentVerifiedChannel(channel)) continue;
-      const opportunity = match.opportunityId ? await Opportunity.findById(match.opportunityId).lean() : null;
-      const message = applicationMessage({ profile, channel, opportunity, studentName: req.autoApplyUser.firstName });
-      const documentState = documentsSatisfied({ channel, resume: asset, documents });
-      const record = await Package.findOneAndUpdate({ userId: req.autoApplyUser._id, targetKey: match.targetKey },
-        { $setOnInsert: { userId: req.autoApplyUser._id, targetKey: match.targetKey, companyKey: match.companyKey, companyId: match.companyId,
-          channelId: match.channelId, opportunityId: match.opportunityId, resumeSnapshotId: profile.resumeSnapshotId,
-          subject: message.subject, body: message.body, matchedFields: match.matchedFields,
-          matchReasons: match.reasons, blockers: match.blockers, eligibility: match.eligibility,
-          matchConfidence: match.matchConfidence,
-          status: match.eligibility === "eligible" && documentState.ok ? "ready_for_review" : "needs_action" } },
-        { upsert: true, new: true, runValidators: true });
-      created.push(record);
+    const matches = await discoverSupply(req.autoApplyUser, profile);
+    const match = matches.find((item) => item.supplyId === req.body?.supplyId && item.channelType === "EMAIL");
+    if (!match) return res.status(404).json({ error: "هذه الفرصة غير متاحة حاليًا." });
+    const row = await eligibleRecord(match.supplyId);
+    const target = supplyTarget(row);
+    const currentMatch = matchSupply(row, profile);
+    if (!target?.channel.email || !currentMatch || currentMatch.targetKey !== match.targetKey) return res.sendStatus(404);
+    const { channel, opportunity } = target;
+    const message = applicationMessage({ profile, channel, opportunity, studentName: req.autoApplyUser.firstName });
+    const documentState = documentsSatisfied({ channel, resume: asset, documents });
+    const unsupportedDocuments = target.requiredDocuments.some((item) => item !== "resume");
+    const fields = { companyKey: match.companyKey, companyId: match.companyId,
+      channelId: row._id, opportunityId: match.opportunityId, resumeSnapshotId: profile.resumeSnapshotId,
+      supplyContentHash: row.contentHash, supplyClassificationHash: row.classificationHash || null, supplyCompany: match.company, supplyTitle: match.title,
+      subject: message.subject, body: message.body, matchedFields: currentMatch.matchedFields,
+      matchReasons: currentMatch.reasons, blockers: currentMatch.blockers, eligibility: currentMatch.eligibility,
+      matchConfidence: currentMatch.matchConfidence,
+      status: currentMatch.eligibility === "eligible" && documentState.ok && !unsupportedDocuments ? "ready_for_review" : "needs_action" };
+    const filter = { userId: req.autoApplyUser._id, targetKey: match.targetKey };
+    let record = await Package.findOneAndUpdate({ ...filter, status: { $nin: ["sent", "skipped"] },
+      $or: [{ supplyContentHash: { $ne: row.contentHash } }, { supplyClassificationHash: { $ne: row.classificationHash || null } },
+        { channelId: { $ne: row._id } }, { resumeSnapshotId: { $ne: profile.resumeSnapshotId } }] },
+    { $set: fields }, { new: true, runValidators: true });
+    if (!record) record = await Package.findOneAndUpdate(filter, { $setOnInsert: { ...filter, ...fields } },
+      { upsert: true, new: true, runValidators: true });
+    if (record.status === "skipped" || record.status === "sent") return res.sendStatus(409);
+    recommendationMetric("recommendation_opened");
+    recommendationMetric("review_started");
+    res.json({ package: { ...record.toObject(), company: channel.company, originalTargetEmail: channel.email,
+      requiredDocuments: target.requiredDocuments }, dryRun: dryRun(), sent: 0 });
+  } catch (error) { safeError(res, error); }
+});
+
+router.post("/matches/:id/action", async (req, res) => {
+  try {
+    const user = req.autoApplyUser;
+    const action = req.body?.action;
+    if (!["open", "track"].includes(action)) return res.sendStatus(400);
+    const profile = await Profile.findOne({ userId: user._id }).lean();
+    const match = profile && (await discoverSupply(user, profile)).find((item) => item.supplyId === req.params.id);
+    const row = match && await eligibleRecord(match.supplyId);
+    const target = supplyTarget(row);
+    if (!target?.url || match.targetKey !== target.opportunityKey || match.channelType !== row.channelType) return res.sendStatus(404);
+    if (action === "track") {
+      if (!["EXTERNAL_FORM", "COMPANY_PORTAL"].includes(row.channelType)) return res.sendStatus(400);
+      await recordExternalApplication(user, target);
+      return res.json({ ok: true });
     }
-    res.json({ packages: created, dryRun: dryRun(), sent: 0 });
+    recommendationMetric("recommendation_opened");
+    recommendationMetric("review_started");
+    if (row.channelType !== "DARBAK_APPLICATION") recommendationMetric("external_apply_clicked");
+    res.json({ url: target.url });
   } catch (error) { safeError(res, error); }
 });
 
@@ -196,13 +225,22 @@ router.patch("/packages/:id", async (req, res) => {
     const item = await Package.findOne({ _id: req.params.id, userId: req.autoApplyUser._id });
     if (!item) return res.sendStatus(404);
     if (["sent", "skipped"].includes(item.status)) return res.status(409).json({ error: "لا يمكن تعديل هذه الحالة." });
+    if (item.supplyContentHash && ["edit", "approve"].includes(action) && !isCurrentReview(item, req.body)) {
+      return res.status(409).json({ error: "تغيرت تفاصيل التقديم. افتحي المراجعة مرة أخرى." });
+    }
+    if (item.supplyContentHash && action === "edit" && !(await packageTarget(item))?.channel) return res.sendStatus(404);
     if (action === "approve" && item.eligibility !== "eligible") return res.status(400).json({ error: "راجعي شروط الأهلية أولًا." });
     if (action === "approve") {
-      const [channel, resume, documents] = await Promise.all([
-        Channel.findById(item.channelId).lean(),
+      const [target, resume, documents] = await Promise.all([
+        packageTarget(item),
         Resume.findOne({ _id: item.resumeSnapshotId, userId: req.autoApplyUser._id }).select("_id").lean(),
         AutoApplyDocument.find({ userId: req.autoApplyUser._id }).lean(),
       ]);
+      const channel = target?.channel;
+      if (!channel) return res.sendStatus(404);
+      if (item.supplyContentHash && target.requiredDocuments.some((document) => document !== "resume")) {
+        return res.status(409).json({ error: "راجعي المستندات المطلوبة قبل التقديم." });
+      }
       const documentState = documentsSatisfied({ channel, resume, documents });
       if (!documentState.ok) return res.status(409).json({
         error: "أضيفي المستند المطلوب قبل اعتماد التقديم.",
@@ -217,6 +255,8 @@ router.patch("/packages/:id", async (req, res) => {
       item.subject = subject; item.body = body;
     }
     await item.save();
+    if (item.supplyContentHash && action === "approve") recommendationMetric("email_review_approved");
+    if (item.supplyContentHash && ["skip", "exclude"].includes(action)) recommendationMetric("skipped");
     if (action === "exclude") {
       const companyKey = item.companyKey;
       if (companyKey) await Profile.updateOne({ userId: req.autoApplyUser._id }, { $addToSet: { excludedCompanyIds: companyKey } });
@@ -249,14 +289,23 @@ router.post("/packages/:id/send", async (req, res) => {
     const limits = assertRealSendEnabled({ userId: req.autoApplyUser._id });
     const item = await Package.findOne({ _id: req.params.id, userId: req.autoApplyUser._id });
     if (!item) return res.sendStatus(404);
-    const [channel, asset, account, opportunity, profile, documents] = await Promise.all([
-      Channel.findById(item.channelId).lean(),
+    if (!isCurrentReview(item, req.body)) return res.sendStatus(409);
+    const [target, asset, account, profile, documents] = await Promise.all([
+      packageTarget(item),
       Resume.findOne({ _id: item.resumeSnapshotId, userId: req.autoApplyUser._id }).select("filename sha256 pdf").lean(),
       ConnectedEmailAccount.findOne({ userId: req.autoApplyUser._id, provider: "gmail" }).select("+encryptedRefreshToken"),
-      item.opportunityId ? Opportunity.findById(item.opportunityId).lean() : null,
       Profile.findOne({ userId: req.autoApplyUser._id }).lean(),
       AutoApplyDocument.find({ userId: req.autoApplyUser._id }).lean(),
     ]);
+    if (!target?.channel) return res.sendStatus(404);
+    const { channel, opportunity } = target;
+    if (item.supplyContentHash) {
+      const row = await eligibleRecord(item.channelId, item.supplyContentHash, item.supplyClassificationHash || null);
+      if (!row || target.requiredDocuments.some((document) => document !== "resume") ||
+        !profile || matchSupply(row, profile)?.eligibility !== "eligible") return res.sendStatus(409);
+      const matches = await discoverSupply(req.autoApplyUser, profile);
+      if (!matches.some((match) => match.supplyId === String(item.channelId))) return res.sendStatus(409);
+    }
     const documentState = documentsSatisfied({ channel, resume: asset, documents });
     assertReviewApproved({ item, channel, documentState, profile });
     if (!account || account.status !== "connected") {
@@ -301,6 +350,7 @@ router.post("/packages/:id/send", async (req, res) => {
       createTracker: ({ send, acceptedAt }) => upsertAcceptedTracker({ Tracker,
         user: req.autoApplyUser, item, channel, opportunity, send, now: acceptedAt, isTest: false }),
     });
+    if (item.supplyContentHash) recommendationMetric("successful_send");
     res.status(201).json({ ok: true, providerMessageId: result.providerMessageId,
       senderEmail: account.emailAddress, recipient: channel.email, sentAt: result.acceptedAt,
       message: "تم التقديم ✓" });
