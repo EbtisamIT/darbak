@@ -29,6 +29,7 @@ const { createOpportunityCandidateRouter } = require('./services/opportunityCand
 const { createOpportunityImportRouter } = require('./services/opportunityDiscovery/importRoutes');
 const { extractOpportunityDraft } = require('./services/opportunityQuickAdd');
 const { createOpportunityLinkChecker } = require('./services/opportunityLinkCheck');
+const { createOpportunityAutoFetcher } = require("./services/opportunityAutoFetch");
 const { rankOpportunitySearchResults } = require('./services/opportunitySearch');
 const { buildSubscriptionDashboard } = require("./services/subscriptionDashboard");
 const { createCheckoutSingleFlight } = require("./services/checkoutSingleFlight");
@@ -20421,6 +20422,7 @@ app.get('/api/admin/interview-questions', requireAdmin, async (req, res) => {
 });
 
 const opportunityLinkChecker = createOpportunityLinkChecker({ onChange: invalidateOpportunityReadCache });
+const opportunityAutoFetcher = createOpportunityAutoFetcher({ sanitize: (body) => sanitizeOpportunityPayload(body), onChange: invalidateOpportunityReadCache });
 
 // Quick add: reads a pasted advert (link or text) and returns a draft for the
 // admin form. Nothing is saved here; the admin reviews and saves as usual.
@@ -20435,6 +20437,31 @@ app.post('/api/admin/opportunities/quick-add/extract', requireAdmin, async (req,
   } catch (err) {
     if (!err.status) console.error("❌ Opportunity quick add error:", err.message);
     res.status(err.status || 500).json({ error: err.status ? err.message : "تعذر تحليل الإعلان." });
+  }
+});
+
+app.get('/api/admin/opportunities/auto-fetch', requireAdmin, async (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store");
+    if (mongoose.connection.readyState !== 1) return res.status(503).json({ error: "Database is not connected" });
+    res.json(await opportunityAutoFetcher.status());
+  } catch (err) {
+    console.error("❌ Opportunity auto fetch status error:", err.message);
+    res.status(500).json({ error: "تعذر تحميل نتائج الجلب التلقائي." });
+  }
+});
+
+app.post('/api/admin/opportunities/auto-fetch/run', requireAdmin, (req, res) => {
+  setImmediate(() => opportunityAutoFetcher.run());
+  res.status(202).json({ started: true });
+});
+
+app.post('/api/admin/opportunities/:id/auto-fetch/:action', requireAdmin, async (req, res) => {
+  try {
+    res.json(await opportunityAutoFetcher.review(req.params.id, req.params.action));
+  } catch (err) {
+    if (!err.status) console.error("❌ Opportunity auto fetch review error:", err.message);
+    res.status(err.status || 500).json({ error: err.status ? err.message : "تعذر تنفيذ الإجراء." });
   }
 });
 
@@ -21078,4 +21105,5 @@ app.delete('/api/admin/company-applications/:id', requireAdmin, async (req, res)
 app.listen(PORT, () => {
   console.log(`🚀 Server running on port ${PORT}`);
   opportunityLinkChecker.start();
+  opportunityAutoFetcher.start();
 });
