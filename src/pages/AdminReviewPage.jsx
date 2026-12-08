@@ -9,6 +9,7 @@ import AdminSubscriptionManagement from "../components/AdminSubscriptionManageme
 import OpportunityInbox from "../components/opportunityInbox/OpportunityInbox";
 import OpportunityQuickAdd from "../components/opportunityAdmin/OpportunityQuickAdd";
 import OpportunityLinkAlerts from "../components/opportunityAdmin/OpportunityLinkAlerts";
+import OpportunityAutoFetch from "../components/opportunityAdmin/OpportunityAutoFetch";
 import OpportunityFormFields from "../components/opportunityInbox/OpportunityFormFields";
 import StudentFeedbackControls from "../components/StudentFeedbackControls";
 
@@ -6913,6 +6914,13 @@ export default function AdminReviewPage() {
             adminColors={adminColors}
             cardStyle={cardStyle}
             adminSelectStyle={adminSelectStyle}
+          />
+          <OpportunityAutoFetch
+            password={password}
+            onChange={fetchOpportunities}
+            onEdit={(opportunity) => startOpportunityEdit({ ...opportunity, status: "active" })}
+            adminColors={adminColors}
+            cardStyle={cardStyle}
           />
           <OpportunityLinkAlerts
             password={password}

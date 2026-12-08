@@ -72,7 +72,7 @@ async function readAdvert({ text = "", url = "" } = {}, { fetcher = fetchPage } 
   return { advert, sourceUrl: parsed.href, warnings };
 }
 
-function draftSchema(cityOptions, majorOptions) {
+function draftSchema(cityOptions, majorOptions, specialtyOptions = []) {
   const pick = (options) => (options.length ? z.enum(options) : z.string());
   return z.object({
     organizationName: z.string(),
@@ -81,6 +81,7 @@ function draftSchema(cityOptions, majorOptions) {
     cities: z.array(pick(cityOptions)),
     allMajors: z.boolean(),
     majorCategories: z.array(pick(majorOptions)),
+    specialties: z.array(pick(specialtyOptions)),
     trainingMode: z.enum(["onsite", "remote", "hybrid", ""]),
     targetAudience: z.enum(["all", "women", "men", ""]),
     hasReward: z.enum(["yes", "no", ""]),
@@ -101,6 +102,7 @@ Use ONLY facts written in the advert. Never guess. Leave a string empty, a list 
 - isCooperativeTraining: true only if the advert is for cooperative training / co-op / تدريب تعاوني students.
 - cities: choose only from the allowed list, matching cities the advert names. Remote-only adverts: empty list.
 - allMajors: true when the advert is open to all majors. Otherwise false and pick majorCategories only from the allowed list that the advert's majors clearly belong to.
+- specialties: when an allowed specialties list is given, the specific majors the advert names, each mapped to the closest allowed name; empty when the advert only names broad fields or no list is given.
 - trainingMode, targetAudience (women/men only if the advert restricts gender), hasReward (yes if a stipend/مكافأة is stated, no if it says unpaid).
 - deadline: YYYY-MM-DD only if an explicit closing date is written; resolve a missing year using the reference date; otherwise "".
 - applicationUrl: an application link copied exactly from the advert, else "". applicationEmail: an application email copied exactly, else "".
@@ -110,9 +112,9 @@ Use ONLY facts written in the advert. Never guess. Leave a string empty, a list 
 - note: one or two plain Arabic sentences saying what the trainee will do or which department/track it is, only from the advert. "" if the advert says nothing beyond the fields above. Never repeat requirements, benefits, dates or how to apply here.
 Writing style for requirements, benefits, duration, note: write the way a careful Saudi university career-office editor would write a notice for students. Formal simple Arabic, short direct phrases, each item starts with a noun or verb and has no trailing full stop. Translate English adverts into natural Arabic, including majors and degree names (Industrial Engineering → الهندسة الصناعية); keep only organisation, product and tool names (SAP, Excel) in English. Prefer the wording a student expects: "طالب في الفصل الأخير", "معدل تراكمي لا يقل عن 3 من 4", "خطاب تدريب من الجامعة". No emoji, no hashtags, no decoration, no exclamation marks, no promotional adjectives, no greetings, and never mention the advert, the source, a summary or yourself.`;
 
-async function extractOpportunityDraft({ text, url, cityOptions = [], majorOptions = [] } = {}, { client, fetcher, now = new Date() } = {}) {
+async function extractOpportunityDraft({ text, url, cityOptions = [], majorOptions = [], specialtyOptions = [] } = {}, { client, fetcher, now = new Date() } = {}) {
   const clean = (list) => (Array.isArray(list) ? [...new Set(list.map((v) => String(v).trim()).filter((v) => v && v.length <= 80))].slice(0, 200) : []);
-  const cities = clean(cityOptions), majors = clean(majorOptions);
+  const cities = clean(cityOptions), majors = clean(majorOptions), specialties = clean(specialtyOptions);
   const { advert, sourceUrl, warnings } = await readAdvert({ text, url }, { fetcher });
   if (!client) {
     if (!process.env.OPENAI_API_KEY) fail(503, "مفتاح OpenAI غير مهيأ في الخادم.");
@@ -124,17 +126,17 @@ async function extractOpportunityDraft({ text, url, cityOptions = [], majorOptio
   try {
     const response = await client.responses.parse({
       model: getModel(), store: false, max_output_tokens: 2000, instructions: INSTRUCTIONS,
-      input: `Reference date: ${now.toISOString().slice(0, 10)}\nAllowed cities: ${cities.join(" | ") || "(any)"}\nAllowed major categories: ${majors.join(" | ") || "(any)"}\n\nAdvert:\n${advert}`,
-      text: { format: zodTextFormat(draftSchema(cities, majors), "opportunity_draft") },
+      input: `Reference date: ${now.toISOString().slice(0, 10)}\nAllowed cities: ${cities.join(" | ") || "(any)"}\nAllowed major categories: ${majors.join(" | ") || "(any)"}\nAllowed specialties: ${specialties.join(" | ") || "(none)"}\n\nAdvert:\n${advert}`,
+      text: { format: zodTextFormat(draftSchema(cities, majors, specialties), "opportunity_draft") },
     });
     parsed = response.output_parsed;
   } catch { fail(502, "تعذر تحليل الإعلان الآن. أعيدي المحاولة بعد قليل أو عبّي النموذج يدويًا."); }
   if (!parsed) fail(502, "لم يُرجع التحليل بيانات. عبّي النموذج يدويًا.");
-  return buildDraft(parsed, { advert, sourceUrl, cities, majors, now, warnings });
+  return buildDraft(parsed, { advert, sourceUrl, cities, majors, specialties, now, warnings });
 }
 
 // Post-validation: anything not traceable to the advert or the allowed lists is dropped.
-function buildDraft(parsed, { advert, sourceUrl = "", cities = [], majors = [], now = new Date(), warnings = [] }) {
+function buildDraft(parsed, { advert, sourceUrl = "", cities = [], majors = [], specialties = [], now = new Date(), warnings = [] }) {
   const haystack = advert.toLowerCase();
   const inAdvert = (value) => value && haystack.includes(value.toLowerCase());
   const urlInAdvert = (value) => {
@@ -162,6 +164,7 @@ function buildDraft(parsed, { advert, sourceUrl = "", cities = [], majors = [], 
     title: String(parsed.title || "").trim().slice(0, 160),
     cities: pickFrom(parsed.cities, cities),
     majorCategories: parsed.allMajors ? [] : pickFrom(parsed.majorCategories, majors),
+    specialties: parsed.allMajors || !specialties.length ? [] : pickFrom(parsed.specialties, specialties),
     allMajors: Boolean(parsed.allMajors),
     trainingMode: parsed.trainingMode || "",
     targetAudience: parsed.targetAudience || "",

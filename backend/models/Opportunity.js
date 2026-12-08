@@ -145,6 +145,18 @@ const opportunitySchema = new mongoose.Schema(
       }, { _id: false }),
       default: undefined,
     },
+    // Written only by automatic sourcing (services/opportunityAutoFetch.js).
+    autoFetch: {
+      type: new mongoose.Schema({
+        foundAt: Date,
+        sources: [String],
+        official: Boolean,
+        repeatOrganization: Boolean,
+        publishedAt: Date,
+        reviewedAt: Date,
+      }, { _id: false }),
+      default: undefined,
+    },
   },
   { timestamps: true }
 );
