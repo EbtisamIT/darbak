@@ -917,6 +917,12 @@ const getOpportunityAudienceBadge = (opportunity = {}) => {
   return null;
 };
 
+// A title that only says "coop" tells the student nothing; show the Arabic term instead.
+const getOpportunityCardTitle = (title = "") => {
+  const text = String(title || "").trim();
+  return !text || /^co[\s-]?op(?:\s+(?:training|program|programme))?$/i.test(text) ? "تدريب تعاوني" : text;
+};
+
 const formatOpportunityDate = (value) => {
   if (!value) return "";
   const date = new Date(value);
@@ -4186,7 +4192,7 @@ export default function TrainingFinderPage() {
                         />
                       </div>
                       <div
-                        className="suggested-card-head opportunity-card-head"
+                        className="suggested-card-head opportunity-card-head is-organization-first"
                         style={{
                           display: "grid",
                           gridTemplateColumns: "42px minmax(0, 1fr)",
@@ -4214,17 +4220,8 @@ export default function TrainingFinderPage() {
                               marginBottom: "5px",
                             }}
                           >
-                            <h3
-                              className="opportunity-card-title"
-                              style={{
-                                margin: 0,
-                                color: "var(--app-brand)",
-                                fontSize: "17px",
-                                lineHeight: 1.4,
-                                overflowWrap: "anywhere",
-                              }}
-                            >
-                              {opportunity.title || "فرصة تدريب"}
+                            <h3 className="opportunity-organization-name">
+                              {opportunity.organizationName || "جهة تدريب"}
                             </h3>
                             <div className="opportunity-card-badges">
                               {opportunity.trainingMode === "remote" && !hasPersonalizationContext && (
@@ -4244,17 +4241,8 @@ export default function TrainingFinderPage() {
                               )}
                             </div>
                           </div>
-                          <p
-                            className="opportunity-organization-name"
-                            style={{
-                              margin: 0,
-                              color: "var(--app-text-soft)",
-                              fontSize: "12.5px",
-                              lineHeight: 1.6,
-                              overflowWrap: "anywhere",
-                            }}
-                          >
-                            {opportunity.organizationName}
+                          <p className="opportunity-card-title">
+                            {getOpportunityCardTitle(opportunity.title)}
                           </p>
                           {(getOpportunityCityText(opportunity) || (showCityClarity && personalization.locationMatch === "REMOTE")) && (
                             <p
@@ -4289,6 +4277,11 @@ export default function TrainingFinderPage() {
                           ? ` +${(opportunity.specialties?.length || opportunity.majorCategories?.length) - 2}`
                           : ""}
                       </p>
+                      {opportunity.deadline && applicationState.tone !== "closed" && formatOpportunityDate(opportunity.deadline) && (
+                        <p className="opportunity-card-deadline">
+                          آخر موعد للتقديم: {formatOpportunityDate(opportunity.deadline)}
+                        </p>
+                      )}
                       {personalization.labels.length > 0 && (
                         <p className="opportunity-card-meta" aria-label="سبب ظهور الفرصة">
                           {personalization.labels.join(" • ")}
@@ -7987,6 +7980,51 @@ export default function TrainingFinderPage() {
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
+        }
+
+        /* Card reads top-down: who is offering, then what the opportunity is. */
+        .where-to-train-page .opportunity-card-head.is-organization-first .opportunity-organization-name {
+          min-width: 0;
+          margin: 0 !important;
+          color: var(--app-text) !important;
+          font-size: 17px !important;
+          font-weight: 900;
+          line-height: 1.45 !important;
+          text-align: start !important;
+          white-space: normal;
+          overflow-wrap: anywhere;
+          display: -webkit-box !important;
+          -webkit-box-orient: vertical !important;
+          -webkit-line-clamp: 2 !important;
+          overflow: hidden !important;
+        }
+
+        .where-to-train-page .opportunity-card-head.is-organization-first .opportunity-card-title {
+          min-height: 0 !important;
+          margin: 0 !important;
+          color: var(--app-brand) !important;
+          font-size: 13.5px !important;
+          font-weight: 800;
+          line-height: 1.6 !important;
+          text-align: start !important;
+        }
+
+        .where-to-train-page .opportunity-card-deadline {
+          margin: 0;
+          color: var(--app-text-soft);
+          font-size: 12px;
+          font-weight: 700;
+          line-height: 1.5;
+        }
+
+        @media (max-width: 520px) {
+          .where-to-train-page .opportunity-card-head.is-organization-first .opportunity-organization-name {
+            font-size: 15px !important;
+          }
+
+          .where-to-train-page .opportunity-card-head.is-organization-first .opportunity-card-title {
+            font-size: 12.5px !important;
+          }
         }
 
         .where-to-train-page .opportunity-card-majors,
