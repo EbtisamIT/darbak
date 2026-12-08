@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { organizationKey, sameOrganization, matchExisting, pageLinks, advertText, pickBest, decide } = require("../services/opportunityAutoFetch");
+const { organizationKey, sameOrganization, matchExisting, pageLinks, advertText, pickBest, decide, pageLogo, specialtiesByCategory, completeDraft } = require("../services/opportunityAutoFetch");
 
 const same = (a, b) => sameOrganization(organizationKey(a), organizationKey(b));
 // Accepted: one organisation written different ways, including aliases.
@@ -51,4 +51,22 @@ assert.equal(decide(best[0], sameLink), "skip_listed", "same application link �
 const shared = { ...best[0], draft: draft({ applicationUrl: "https://docs.google.com/forms/d/e/abc/viewform", deadline: "2026-12-31" }) };
 assert.equal(decide(shared, matchExisting(shared, [{ key: organizationKey("جهة أخرى"), status: "active", applicationUrl: "https://docs.google.com/forms/d/e/zzz/viewform" }])), "publish", "shared form hosts are not an identity");
 
-console.log("Opportunity auto fetch PASS: organisation matching, outbound links, merge across sites, publish/draft/skip rules.");
+// A found opportunity is filled the way the admin fills one by hand.
+const taxonomy = specialtiesByCategory([
+  { majorCategories: ["الحاسب والتقنية"], specialties: ["علوم الحاسب", "الأمن السيبراني"] },
+  { majorCategories: ["الحاسب والتقنية"], specialties: ["علم البيانات"] },
+  { majorCategories: ["الحاسب والتقنية", "الهندسة والطاقة"], specialties: ["هندسة كهربائية"] },
+]);
+const broad = completeDraft({ allMajors: false, majorCategories: ["الحاسب والتقنية"], specialties: [], cities: ["الرياض"], targetAudience: "", trainingMode: "" }, taxonomy);
+assert.deepEqual(broad.specialties, ["علوم الحاسب", "الأمن السيبراني", "علم البيانات"], "a broad field gets every specialty of its category");
+assert.equal(broad.targetAudience, "all"); assert.equal(broad.trainingMode, "onsite"); assert.ok(!("allMajors" in broad));
+const exact = completeDraft({ allMajors: false, majorCategories: ["الحاسب والتقنية"], specialties: ["علم البيانات"], cities: [], targetAudience: "women", trainingMode: "remote" }, taxonomy);
+assert.deepEqual([exact.specialties, exact.targetAudience, exact.trainingMode], [["علم البيانات"], "women", "remote"], "what the advert states is kept");
+assert.deepEqual(completeDraft({ allMajors: true, majorCategories: ["الحاسب والتقنية"], specialties: ["علم البيانات"], cities: [] }, taxonomy).specialties, []);
+// Logo: the organisation's own icon, never a shared form host's.
+const head = `<head><link rel="icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/img/logo-180.png"></head>`;
+assert.equal(pageLogo(head, "https://careers.example.sa/coop"), "https://careers.example.sa/img/logo-180.png");
+assert.equal(pageLogo(head, "https://docs.google.com/forms/d/e/x/viewform"), "");
+assert.equal(pageLogo(`<link rel="icon" href="/favicon.ico">`, "https://careers.example.sa/coop"), "");
+
+console.log("Opportunity auto fetch PASS: organisation matching, outbound links, merge across sites, publish/draft/skip rules, manual-style completion, logo.");

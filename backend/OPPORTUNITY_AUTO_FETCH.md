@@ -14,15 +14,21 @@ admin input. Once every 20 hours it:
 | Situation | Result |
 | --- | --- |
 | Organisation already has an open or draft opportunity, or the same application link exists | nothing added |
-| New organisation, official application link, ≥2 conditions, and a deadline or ≥2 sites | published |
-| Anything else (no official link, organisation seen before, same careers site under another name) | draft for admin review |
-| Not co-op, no organisation name, deadline passed, page says closed | ignored |
+| Not co-op, no organisation name, deadline passed, advert or official page says closed | ignored |
+| Everything else | saved as a **draft** for the admin to approve |
 
-At most 10 opportunities are created per run. Set
-`OPPORTUNITY_AUTO_FETCH_PUBLISH=off` to send everything to review.
+Nothing is published without the admin. (`OPPORTUNITY_AUTO_FETCH_PUBLISH=on`
+would publish a clearly new organisation with an official link and clear
+conditions; it is off by default.) At most 10 opportunities are created per run.
 
-The admin **الفرص** view shows the drafts (publish / edit then publish /
-dismiss) and what was published automatically in the last 14 days (withdraw).
+A draft is filled the way the admin fills one by hand: categories with their
+specialties (a broad field gets every specialty of its category, learned from
+saved opportunities), audience and mode defaults, the organisation's logo
+(from its earlier opportunity or its own application page), plus the
+requirements / benefits / duration sections.
+
+The admin **الفرص** view shows the drafts with a preview of the student view (publish / edit then
+publish / dismiss) and what was published automatically in the last 14 days (withdraw).
 Only opportunities created by this service can be changed through these
 endpoints (admin auth): `GET /api/admin/opportunities/auto-fetch`,
 `POST /api/admin/opportunities/auto-fetch/run`,

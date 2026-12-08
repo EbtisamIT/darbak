@@ -71,6 +71,38 @@ function pageLinks(html, pageUrl) {
   return links.slice(0, 40);
 }
 
+// The organisation's own icon from its application page; shared form/ATS hosts would give the wrong brand.
+function pageLogo(html, pageUrl) {
+  if (!applyHost(pageUrl)) return "";
+  const $ = cheerio.load(html || "");
+  const pick = (selector) => $(selector).map((_, el) => $(el).attr("href")).get()
+    .map((href) => { try { return new URL(href, pageUrl); } catch { return null; } })
+    .find((url) => url && url.protocol === "https:" && /\.(?:png|svg|webp|jpe?g)$/i.test(url.pathname))?.href || "";
+  return pick("link[rel~='apple-touch-icon']") || pick("link[rel~='icon']");
+}
+
+// The manual form selects every specialty of a chosen category; learn that mapping from saved opportunities.
+function specialtiesByCategory(rows = []) {
+  const map = new Map();
+  for (const row of rows) {
+    if (row.majorCategories?.length !== 1) continue;
+    const set = map.get(row.majorCategories[0]) || new Set();
+    (row.specialties || []).forEach((name) => name && set.add(name));
+    map.set(row.majorCategories[0], set);
+  }
+  return map;
+}
+
+// Same shape the admin produces by hand: categories with their specialties, audience and mode filled.
+function completeDraft(draft, taxonomy = new Map()) {
+  const { allMajors, ...fields } = draft;
+  let specialties = allMajors ? [] : fields.specialties || [];
+  const majorCategories = allMajors ? [] : fields.majorCategories || [];
+  if (!allMajors && !specialties.length) specialties = [...new Set(majorCategories.flatMap((category) => [...(taxonomy.get(category) || [])]))];
+  return { ...fields, majorCategories, specialties, targetAudience: fields.targetAudience || "all",
+    trainingMode: fields.trainingMode || (fields.cities?.length ? "onsite" : "") };
+}
+
 function advertText(page, pageUrl) {
   const links = pageLinks(page.text, pageUrl);
   return `${htmlToText(page.text).slice(0, 9000)}${links.length ? `\n\nروابط خارجية في الصفحة:\n${links.map((l) => `- ${l.text || "رابط"}: ${l.href}`).join("\n")}` : ""}`;
@@ -112,7 +144,8 @@ function createOpportunityAutoFetcher({ sanitize, onChange = () => {}, search, f
   const State = require("../models/OpportunityLinkCheckState");
   const Seen = require("../models/OpportunityAutoFetchSeen");
   const owner = crypto.randomUUID();
-  const autoPublish = () => process.env.OPPORTUNITY_AUTO_FETCH_PUBLISH !== "off";
+  // Off unless explicitly enabled: every found opportunity waits for the admin.
+  const autoPublish = () => process.env.OPPORTUNITY_AUTO_FETCH_PUBLISH === "on";
   search = search || require("./opportunityDiscovery/searchProviders/braveSearchProvider").searchOpportunityUrls;
 
   async function run({ now = new Date() } = {}) {
@@ -137,7 +170,9 @@ function createOpportunityAutoFetcher({ sanitize, onChange = () => {}, search, f
       }
       const seen = new Set((await Seen.find({ _id: { $in: [...byUrl.keys()].map(hash) } }).select("_id").lean()).map((row) => row._id));
       const fresh = [...byUrl.values()].filter((row) => !seen.has(hash(row.url))).slice(0, MAX_PAGES);
-      const [cityOptions, majorOptions] = await Promise.all([Opportunity.distinct("cities"), Opportunity.distinct("majorCategories")]);
+      const [cityOptions, majorOptions, specialtyOptions, taxonomyRows] = await Promise.all([Opportunity.distinct("cities"), Opportunity.distinct("majorCategories"),
+        Opportunity.distinct("specialties"), Opportunity.find({ majorCategories: { $size: 1 }, "specialties.0": { $exists: true } }).select("majorCategories specialties").lean()]);
+      const taxonomy = specialtiesByCategory(taxonomyRows);
       const today = now.toISOString().slice(0, 10), found = [];
       for (const row of fresh) {
         summary.pages++;
@@ -146,7 +181,7 @@ function createOpportunityAutoFetcher({ sanitize, onChange = () => {}, search, f
           const page = await fetcher(row.url);
           if (classifyPage(page, row.url).state !== "ok") continue;
           const { draft, warnings } = await extract({ text: advertText(page, row.url), url: row.url,
-            cityOptions: cityOptions.filter(Boolean), majorOptions: majorOptions.filter(Boolean) }, { now });
+            cityOptions: cityOptions.filter(Boolean), majorOptions: majorOptions.filter(Boolean), specialtyOptions: specialtyOptions.filter(Boolean) }, { now });
           if (warnings.some((w) => /لا يبدو تدريبًا تعاونيًا|اسم الجهة/.test(w)) || (draft.deadline && draft.deadline < today)) continue;
           const key = organizationKey(draft.organizationName);
           if (!key) continue;
@@ -155,16 +190,23 @@ function createOpportunityAutoFetcher({ sanitize, onChange = () => {}, search, f
         } catch (error) { log.warn?.("Opportunity auto fetch page skipped:", row.domain, error.message); }
       }
       summary.adverts = found.length;
-      const existing = (await Opportunity.find({}).select("organizationName status applicationUrl").lean())
-        .map((o) => ({ key: organizationKey(o.organizationName), status: o.status, applicationUrl: o.applicationUrl }));
+      const existing = (await Opportunity.find({}).select("organizationName status applicationUrl logoUrl").sort({ createdAt: -1 }).lean())
+        .map((o) => ({ key: organizationKey(o.organizationName), status: o.status, applicationUrl: o.applicationUrl, logoUrl: o.logoUrl }));
       for (const item of pickBest(found)) {
         const { knownActive, knownAny } = matchExisting(item, existing);
         const action = decide(item, { knownActive, knownAny });
         if (action === "skip_listed") { summary.alreadyListed++; continue; }
         if (summary.published + summary.drafts >= MAX_CREATED) break;
         const publish = action === "publish" && autoPublish();
-        const { allMajors, ...fields } = item.draft;
-        const payload = sanitize({ ...fields, majorCategories: allMajors ? [] : fields.majorCategories, specialties: [],
+        // Open the organisation's own page once: a closed or removed page is dropped, and it supplies the logo.
+        let logoUrl = existing.find((o) => o.logoUrl && sameOrganization(o.key, item.key))?.logoUrl || "";
+        if (item.official) {
+          const page = await fetcher(item.draft.applicationUrl).catch(() => null);
+          const state = classifyPage(page, item.draft.applicationUrl).state;
+          if (state === "closed" || state === "gone") { summary.closed = (summary.closed || 0) + 1; continue; }
+          if (!logoUrl && state === "ok") logoUrl = pageLogo(page.text, page.finalUrl || item.draft.applicationUrl);
+        }
+        const payload = sanitize({ ...completeDraft(item.draft, taxonomy), logoUrl,
           sourceUrl: item.url, status: publish ? "active" : "draft", sourceType: "admin" });
         await Opportunity.create({ ...payload, autoFetch: { foundAt: now, sources: item.sources.slice(0, 8), official: item.official,
           repeatOrganization: knownAny, publishedAt: publish ? now : null } });
@@ -225,4 +267,4 @@ function createOpportunityAutoFetcher({ sanitize, onChange = () => {}, search, f
   return { run: safe(run), runIfDue: safe(runIfDue), start, status, review };
 }
 
-module.exports = { createOpportunityAutoFetcher, organizationKey, sameOrganization, matchExisting, pageLinks, advertText, pickBest, decide, QUERIES };
+module.exports = { createOpportunityAutoFetcher, pageLogo, specialtiesByCategory, completeDraft, organizationKey, sameOrganization, matchExisting, pageLinks, advertText, pickBest, decide, QUERIES };

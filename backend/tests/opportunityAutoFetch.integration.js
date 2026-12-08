@@ -22,12 +22,13 @@ const pages = {
   await Opportunity.create({ organizationName: "الهيئة السعودية للمقيّمين المعتمدين (تقييم)", title: "تدريب تعاوني", status: "active" });
   let changed = 0, extracted = 0;
   const fetcher = createOpportunityAutoFetcher({
-    sanitize: (body) => ({ ...body, status: body.status }), onChange: () => { changed++; }, log: { warn() {}, error() {} },
+    sanitize: (body) => ({ ...body }), onChange: () => { changed++; }, log: { warn() {}, error() {} },
     search: async (query) => (query.includes("تقديم") ? Object.keys(pages).map((url) => ({ url, domain: new URL(url).hostname, title: "برنامج تدريب تعاوني", description: "" })) : []),
     fetcher: async (url) => ({ status: 200, finalUrl: url, text: `<main>${"إعلان برنامج التدريب التعاوني ".repeat(10)}</main>` }),
     extract: async ({ url }) => { extracted++; return { draft: { ...pages[url], sourceUrl: url }, warnings: url.endsWith("/not") ? ["الإعلان لا يبدو تدريبًا تعاونيًا. راجعيه قبل النشر."] : [] }; },
   });
   const realTimeout = global.setTimeout; global.setTimeout = (fn, ms, ...rest) => realTimeout(fn, Math.min(ms, 1), ...rest);
+  process.env.OPPORTUNITY_AUTO_FETCH_PUBLISH = "on";
   const first = await fetcher.run();
   assert.deepEqual({ pages: first.pages, adverts: first.adverts, alreadyListed: first.alreadyListed, published: first.published, drafts: first.drafts },
     { pages: 6, adverts: 4, alreadyListed: 1, published: 1, drafts: 1 });
@@ -58,11 +59,14 @@ const pages = {
   const manual = await Opportunity.create({ organizationName: "يدوية", title: "x", status: "draft" });
   await assert.rejects(fetcher.review(String(manual._id), "publish"), /غير موجودة/, "manual drafts are never touched");
 
-  // With auto-publish off everything waits for review.
-  process.env.OPPORTUNITY_AUTO_FETCH_PUBLISH = "off";
+  // Default (auto-publish not enabled): everything waits for review.
+  delete process.env.OPPORTUNITY_AUTO_FETCH_PUBLISH;
   pages["https://c.example/fresh"] = draft({ organizationName: "شركة جديدة تمامًا", applicationUrl: "https://careers.fresh.example/coop" });
   const third = await fetcher.run({ now: new Date(Date.now() + 120000) });
   assert.deepEqual({ published: third.published, drafts: third.drafts }, { published: 0, drafts: 1 });
+  const waiting = await Opportunity.findOne({ organizationName: "شركة جديدة تمامًا" }).lean();
+  assert.deepEqual([waiting.status, waiting.targetAudience, waiting.trainingMode], ["draft", "all", "onsite"]);
+  assert.equal((await fetcher.status()).autoPublish, false);
   global.setTimeout = realTimeout;
   await mongoose.disconnect(); await mongo.stop();
   console.log("Opportunity auto fetch integration PASS: publish, draft, skip, no re-reading, admin decisions, auto-publish switch.");

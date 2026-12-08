@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import axios from "axios";
 import API_BASE_URL from "../../config/api";
+import OpportunityDetailSections, { OpportunityMajors } from "../OpportunityDetailSections";
 
 const endpoint = `${API_BASE_URL}/api/admin/opportunities`;
 const formatDate = (value, withTime = true) => (value
@@ -65,10 +66,10 @@ export default function OpportunityAutoFetch({ password, onChange = () => {}, on
       {state && (
         <p style={{ color: adminColors.muted, margin: 0, lineHeight: 1.8, fontSize: "13px" }}>
           {state.lastRunAt
-            ? `آخر بحث: ${formatDate(state.lastRunAt)} · قرأ ${summary?.pages || 0} صفحة جديدة · نشر ${summary?.published || 0} · للمراجعة ${summary?.drafts || 0} · موجودة عندك مسبقًا ${summary?.alreadyListed || 0}`
+            ? `آخر بحث: ${formatDate(state.lastRunAt)} · قرأ ${summary?.pages || 0} صفحة جديدة · ${state.autoPublish ? `نشر ${summary?.published || 0} · ` : ""}للمراجعة ${summary?.drafts || 0} · موجودة عندك مسبقًا ${summary?.alreadyListed || 0}`
             : "لم يكتمل أول بحث بعد."}
           {state.running && " · البحث يعمل الآن، حدّثي بعد دقائق."}
-          {!state.autoPublish && " · النشر التلقائي متوقف: كل شيء يأتي للمراجعة."}
+          {!state.autoPublish && " · لا يُنشر شيء بدون موافقتك."}
         </p>
       )}
       {searchProblem && <p role="alert" style={{ margin: 0, color: "#ffb9b9", fontSize: "13px" }}>{searchProblem}</p>}
@@ -84,8 +85,23 @@ export default function OpportunityAutoFetch({ password, onChange = () => {}, on
               </p>
               <p style={{ ...small, color: official ? adminColors.textSoft : "#ffd58a" }}>
                 {item.autoFetch?.repeatOrganization && "جهة سبق نشرها عندك، تأكدي أنها ليست مكررة. "}
+                {!item.logoUrl && "بدون شعار، أضيفيه من «عدّلي ثم انشري». "}
                 {official ? "رابط التقديم من موقع الجهة." : "لم نجد رابط الجهة الرسمي: الرابط الحالي لموقع ناقل، عدّليه قبل النشر."}
               </p>
+              <details style={{ margin: "6px 0" }}>
+                <summary style={{ cursor: "pointer", color: adminColors.brand, fontSize: "13px" }}>معاينة كما يراها الطالب</summary>
+                <div style={{ display: "grid", gap: "12px", marginTop: "8px", padding: "12px", border: `1px solid ${adminColors.cardBorder}`, borderRadius: "12px" }}>
+                  <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
+                    {item.logoUrl && <img src={item.logoUrl} alt="" style={{ width: "40px", height: "40px", objectFit: "contain", borderRadius: "10px", background: "#fff" }} />}
+                    <div>
+                      <strong style={{ display: "block", color: adminColors.text, fontSize: "16px" }}>{item.organizationName}</strong>
+                      <span style={{ color: adminColors.brand, fontSize: "13px" }}>{item.title}</span>
+                    </div>
+                  </div>
+                  <OpportunityMajors opportunity={item} />
+                  <OpportunityDetailSections opportunity={item} />
+                </div>
+              </details>
               <span style={{ display: "flex", gap: "12px", flexWrap: "wrap", fontSize: "13px" }}>
                 {item.applicationUrl && <a href={item.applicationUrl} target="_blank" rel="noreferrer" style={{ color: adminColors.brand }}>رابط التقديم</a>}
                 {item.sourceUrl && <a href={item.sourceUrl} target="_blank" rel="noreferrer" style={{ color: adminColors.brand }}>المصدر ({siteOf(item.sourceUrl)})</a>}
