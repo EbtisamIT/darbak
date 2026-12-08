@@ -201,22 +201,31 @@ async function restoreCanaryEmployer(previous, employer, { model = Supply, now =
   return updated;
 }
 
-async function ingestSupply(input, { model = Supply, now = new Date(), createIfMissing = true, preserveExisting = false, preserveStrongEvidence = false } = {}) {
+async function ingestSupply(input, { model = Supply, now = new Date(), createIfMissing = true, preserveExisting = false,
+  preserveStrongEvidence = false, legacyImport, existingDedupeKey } = {}) {
   const normalized = normalizeObservation(input);
-  const { dedupeKey } = normalized;
+  const dedupeKey = existingDedupeKey || normalized.dedupeKey;
+  const firstSeenAt = legacyImport?.firstSeenAt ? optionalDate(legacyImport.firstSeenAt) : now;
   if (model === Supply) await Supply.init();
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const previous = await model.findOne({ dedupeKey }).lean();
-    if (!previous && !createIfMissing) return { action: "limited", record: null };
-    if (previous && (preserveExisting || (preserveStrongEvidence &&
-      (previous.verificationStatus === "VERIFIED" || (previous.destinationSource && !input.destinationSource))))) {
-      return { action: "duplicate", record: previous };
+    if (!previous && (!createIfMissing || existingDedupeKey)) return { action: "limited", record: null };
+    const keepExisting = previous && (preserveExisting || (preserveStrongEvidence &&
+      (previous.verificationStatus === "VERIFIED" || (previous.destinationSource && !input.destinationSource))));
+    if (keepExisting) {
+      if (!legacyImport) return { action: "duplicate", record: previous };
+      const record = await model.findOneAndUpdate({ _id: previous._id, __v: previous.__v }, {
+        $addToSet: { legacyImports: legacyImport }, $min: { firstSeenAt }, $inc: { __v: 1 },
+      }, { new: true, runValidators: true }).lean();
+      if (record) return { action: "merged", record };
+      continue;
     }
     const observation = resolveObservation(input, normalized, previous, now);
     if (input.searchQuery || previous?.searchQuery) observation.searchQuery = string(input.searchQuery || previous.searchQuery, 600);
     if (!previous) {
       try {
-        const record = await model.create({ ...observation, dedupeKey, firstSeenAt: now, lastSeenAt: now });
+        const record = await model.create({ ...observation, dedupeKey, firstSeenAt, lastSeenAt: now,
+          ...(legacyImport ? { legacyImports: [legacyImport] } : {}) });
         return { action: record.verificationStatus === "EXPIRED" ? "expired" : "created", record, isNew: true };
       } catch (error) {
         if (error.code !== 11000) throw error;
@@ -232,6 +241,10 @@ async function ingestSupply(input, { model = Supply, now = new Date(), createIfM
       $max: { lastSeenAt: now },
       $inc: { __v: 1 },
     };
+    if (legacyImport) {
+      update.$addToSet = { legacyImports: legacyImport };
+      update.$min = { firstSeenAt };
+    }
     if (!unchanged) {
       const oldObservation = Object.fromEntries(Object.keys(observation).map((key) => [key, previous[key]]));
       for (const key of ["classification", "classificationHash", "classifiedAt", "classifierVersion"]) {
@@ -271,6 +284,34 @@ async function recordSupplyRecheck(previous, { model = Supply, now = new Date() 
   return { action: !record ? "superseded" : expired ? "expired" : "checked", record };
 }
 
+async function recordStoredPolicyReview(previous, decision, { model = Supply, now = new Date() } = {}) {
+  if (!previous.isActive || !["LIKELY", "NEEDS_REVIEW"].includes(previous.verificationStatus) ||
+    previous.bootstrapReview?.contentHash === previous.contentHash) return { action: "skipped", record: previous };
+  const next = {
+    lastCheckedAt: now,
+    bootstrapReview: { contentHash: previous.contentHash, checkedAt: now, rule: decision.rule },
+  };
+  const changed = previous.verificationStatus !== decision.status || previous.verificationReason !== decision.reason;
+  const update = { $set: next, $inc: { __v: 1 } };
+  if (changed) {
+    const { _id, __v, dedupeKey, firstSeenAt, lastSeenAt, legacyImports, history, ...prior } = previous;
+    Object.assign(next, {
+      verificationStatus: decision.status, verificationReason: decision.reason,
+      isActive: !["REJECTED", "EXPIRED"].includes(decision.status),
+    });
+    update.$push = { history: { ...prior, supersededAt: now } };
+  }
+  if (decision.status === "VERIFIED") {
+    next.classification = { ...previous.classification, contentHash: previous.contentHash,
+      emailExplicitlySupported: decision.emailExplicitlySupported, effectiveDeadline: decision.effectiveDeadline,
+      policyRule: decision.rule, evidenceReferences: decision.evidenceReferences };
+  }
+  const record = await model.findOneAndUpdate({
+    _id: previous._id, __v: previous.__v, contentHash: previous.contentHash, verificationStatus: previous.verificationStatus,
+  }, update, { new: true, runValidators: true }).lean();
+  return { action: record ? "rechecked" : "conflict", record };
+}
+
 function eligibleSupplyFilter(now = new Date()) {
   return {
     verificationStatus: "VERIFIED", isActive: true, channelType: { $in: [...channelTypes] },
@@ -287,5 +328,5 @@ function findEligibleSupply({ model = Supply, now = new Date(), limit = 100, aft
   return model.find(filter).sort({ _id: 1 }).limit(limit).lean();
 }
 
-module.exports = { ingestSupply, eligibleSupplyFilter, findEligibleSupply, recordSupplyRecheck, refreshSupplyEvidence, reviseCanarySupply, restoreCanaryEmployer,
+module.exports = { ingestSupply, recordStoredPolicyReview, urlIdentity, eligibleSupplyFilter, findEligibleSupply, recordSupplyRecheck, refreshSupplyEvidence, reviseCanarySupply, restoreCanaryEmployer,
   supplyDedupeKey: (input) => normalizeObservation(input).dedupeKey };

@@ -110,6 +110,10 @@ async function discoverSupply(user, profile) {
     Send.find({ userId, isTest: false, status: "accepted" }).select("opportunityId channelId packageId").lean(),
   ]);
   const inactivePackages = await Package.find({ userId, $or: [{ status: "skipped" }, { _id: { $in: sends.map((item) => item.packageId) } }] }).select("targetKey").lean();
+  return previewSupplyForProfile(profile, { tracked, applications, sends, inactivePackages }, now);
+}
+
+async function previewSupplyForProfile(profile, { tracked = [], applications = [], sends = [], inactivePackages = [] } = {}, now = new Date()) {
   const seenIds = new Set([...tracked, ...applications, ...sends].map((item) => stringId(item.opportunityId)).filter(Boolean));
   const seenSupplyIds = new Set(sends.map((item) => stringId(item.channelId)));
   const seenKeys = new Set([
@@ -195,5 +199,5 @@ function recommendationMetric(event, count = 1) {
   console.info(JSON.stringify({ event: `auto_apply_supply_${event}`, count }));
 }
 
-module.exports = { matchSupply, dedupeMatches, discoverSupply, eligibleRecord, supplyTarget,
+module.exports = { previewSupplyForProfile, matchSupply, dedupeMatches, discoverSupply, eligibleRecord, supplyTarget,
   recordExternalApplication, recommendationMetric };

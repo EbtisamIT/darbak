@@ -6,6 +6,7 @@ const { canaryEnvironment, canaryReadiness, canaryAudit, priorCanaryIds, repairC
 const { eligibleSupplyFilter } = require("./autoApplySupply");
 const { pilotUserIds } = require("./autoApplyPilot");
 const { shadowSupplyReport } = require("./autoApplySupplyShadowReport");
+const { prepareSupplyBootstrap, writeSupplyBootstrap, supplyBootstrapInventory, supplyProvenance } = require("./autoApplySupplyBootstrap");
 const { runAutoApplySupplyVerificationSweep } = require("./autoApplySupplyVerification");
 const { classifySupplyBatch, classifierSettings } = require("./autoApplySupplyClassifier");
 
@@ -82,6 +83,40 @@ function mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
     next();
   };
   let diagnostic;
+  const bootstrapPath = "/api/admin/auto-apply-supply/bootstrap";
+  app.get(bootstrapPath, requireAdmin, ready, async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const [plan, inventory] = await Promise.all([prepareSupplyBootstrap(), supplyBootstrapInventory()]);
+      res.json({ ...plan.report, token: plan.token, inventory, provenance: supplyProvenance(plan.canonical) });
+    } catch {
+      res.status(503).json({ error: "SUPPLY_BOOTSTRAP_PREVIEW_UNAVAILABLE" });
+    }
+  });
+  app.post(bootstrapPath, requireAdmin, shadowOnly, ready, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    let lock;
+    try {
+      if (pilotUserIds(env).length !== 0) return res.status(409).json({ error: "BOOTSTRAP_REQUIRES_EMPTY_PILOT" });
+      const now = new Date();
+      lock = await reports.acquire("bootstrap", now);
+      if (!lock) return res.status(409).json({ error: "SUPPLY_RUN_ACTIVE" });
+      const plan = await prepareSupplyBootstrap(now);
+      if (req.body?.token !== plan.token) {
+        await reports.finish(lock, "interrupted", {}, new Date());
+        return res.status(409).json({ error: "BOOTSTRAP_PREVIEW_STALE" });
+      }
+      const report = await writeSupplyBootstrap(plan, now, { current: () => reports.current(lock, new Date()) });
+      const inventory = await supplyBootstrapInventory();
+      await reports.finish(lock, "completed", report, new Date());
+      res.json({ ...report, inventory });
+    } catch (error) {
+      if (lock) await reports.finish(lock, "failed", { error: "SUPPLY_BOOTSTRAP_FAILED" }, new Date()).catch(() => {});
+      console.warn(JSON.stringify({ event: "auto_apply_supply_bootstrap_failed",
+        code: /^BOOTSTRAP_[A-Z_]+$/.test(error.message) ? error.message : "INTERNAL" }));
+      res.status(503).json({ error: "SUPPLY_BOOTSTRAP_FAILED" });
+    }
+  });
   app.post("/api/admin/auto-apply-supply/canary/diagnostic", canaryEnabled, requireAdmin, ready, async (_req, res) => {
     const config = classifierSettings(env);
     if (!config.apiKey || env.AUTO_APPLY_REAL_SEND_ENABLED !== "false" || env.AUTO_APPLY_SUPPLY_COLLECTOR_ENABLED === "true") {

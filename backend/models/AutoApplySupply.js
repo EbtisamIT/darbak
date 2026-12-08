@@ -77,6 +77,16 @@ const historySchema = new mongoose.Schema({ ...observation, ...classificationFie
 const schema = new mongoose.Schema({
   ...observation,
   ...classificationFields,
+  legacyImports: {
+    type: [new mongoose.Schema({
+      sourceId: String, kind: String, verifiedAt: Date, evidenceDate: Date, expiresAt: Date, firstSeenAt: Date,
+      sourceUrl: String, evidenceType: String, evidenceText: String, previousStatus: String, policyRule: String,
+    }, { _id: false })],
+    default: undefined,
+  },
+  bootstrapReview: {
+    contentHash: String, checkedAt: Date, rule: String,
+  },
   classificationAttempt: {
     hash: String,
     id: String,

@@ -1,7 +1,7 @@
 const mongoose = require("mongoose");
 
 const schema = new mongoose.Schema({
-  trigger: { type: String, enum: ["scheduler", "verification", "admin", "cli", "canary"], required: true },
+  trigger: { type: String, enum: ["scheduler", "verification", "admin", "cli", "canary", "bootstrap"], required: true },
   status: { type: String, enum: ["running", "completed", "partial", "failed", "interrupted"], required: true },
   lock: String,
   leaseUntil: Date,
