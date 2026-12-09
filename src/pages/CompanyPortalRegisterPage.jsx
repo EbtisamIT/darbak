@@ -64,7 +64,7 @@ const CompanyPortalRegisterPage = ({ theme, setTheme }) => {
   const submit = async (event) => {
     event.preventDefault();
     setError("");
-    if (!form.name.trim() || !form.username.trim() || !form.email.trim()) {
+    if (!form.name.trim() || !form.username.trim() || (!info?.email && !form.email.trim())) {
       setError("أكمل الاسم واسم المستخدم والبريد الإلكتروني.");
       return;
     }
@@ -82,7 +82,7 @@ const CompanyPortalRegisterPage = ({ theme, setTheme }) => {
         token,
         name: form.name,
         username: form.username.trim().toLowerCase(),
-        email: form.email,
+        email: info?.email || form.email,
         password: form.password,
       });
       clearToken();
@@ -102,7 +102,7 @@ const CompanyPortalRegisterPage = ({ theme, setTheme }) => {
         <div className="cp-form">
           <p className="cp-alert is-error" role="alert">
             {linkError === "missing"
-              ? "افتح رابط التسجيل كما وصلك من فريق دربك. إذا عندك حساب، ادخل من صفحة الدخول."
+              ? "افتح رابط إنشاء الحساب كما وصلك بالبريد. لطلب رابط جديد اضغط «إنشاء حساب للجهة» في صفحة الدخول."
               : linkError}
           </p>
           <Link to="/company-portal/login" className="cp-button is-ghost">صفحة الدخول</Link>
@@ -130,10 +130,17 @@ const CompanyPortalRegisterPage = ({ theme, setTheme }) => {
             الاسم
             <input value={form.name} onChange={update("name")} autoComplete="name" maxLength={120} required />
           </label>
-          <label>
-            البريد الإلكتروني للعمل
-            <input type="email" value={form.email} onChange={update("email")} autoComplete="email" dir="ltr" required />
-          </label>
+          {info.email ? (
+            <div className="cp-field-static">
+              <span>البريد الإلكتروني</span>
+              <div className="cp-readonly-value" dir="ltr">{info.email}</div>
+            </div>
+          ) : (
+            <label>
+              البريد الإلكتروني للعمل
+              <input type="email" value={form.email} onChange={update("email")} autoComplete="email" dir="ltr" required />
+            </label>
+          )}
           <label>
             اسم المستخدم
             <input

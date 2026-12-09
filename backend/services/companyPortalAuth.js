@@ -13,6 +13,7 @@ const COMPANY_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const COMPANY_SESSION_IDLE_MS = 2 * 60 * 60 * 1000;
 const ADMIN_VIEW_TTL_MS = 30 * 60 * 1000;
 const SIGNUP_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const EMAIL_SIGNUP_LINK_TTL_MS = 24 * 60 * 60 * 1000;
 const FAILED_LOGIN_ALERT_THRESHOLD = 5;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const USERNAME_PATTERN = /^[a-z0-9][a-z0-9._-]{2,39}$/;
@@ -23,6 +24,10 @@ const TOO_MANY_ATTEMPTS_ERROR = "محاولات كثيرة. حاول مرة أخ
 const INVALID_LINK_ERROR = "الرابط غير صالح أو انتهت صلاحيته. اطلب رابطًا جديدًا.";
 const INVALID_SIGNUP_LINK_ERROR =
   "رابط التسجيل غير صالح أو استُخدم من قبل أو انتهت صلاحيته. اطلب رابطًا جديدًا من فريق دربك.";
+const SIGNUP_REQUEST_MESSAGE =
+  "إذا كان هذا البريد مسجلًا لجهتكم في دربك فسيصلك خلال دقائق رابط لإنشاء الحساب. افحص البريد غير المرغوب أيضًا.";
+const COMPANY_HAS_ACCOUNT_ERROR =
+  "جهتكم لديها حساب في بوابة الجهات بالفعل. ادخل به، أو استخدم «نسيت كلمة المرور».";
 const FORGOT_PASSWORD_MESSAGE =
   "إذا كان البريد مرتبطًا بحساب في بوابة الجهات فسيصلك رابط إعادة التعيين خلال دقائق.";
 
@@ -238,6 +243,36 @@ const buildAccountCreatedEmail = ({ name = "", username = "", companyName = "", 
   return { subject: `تم إنشاء حسابك في بوابة الجهات - ${companyName || "دربك"}`, ...body };
 };
 
+const buildSignupLinkEmail = ({ companyName = "", url = "" }) => {
+  const body = emailLayout({
+    title: `إنشاء حساب ${companyName || "جهتكم"} في بوابة الجهات`,
+    lines: [
+      "مرحبًا،",
+      `وصلنا طلب لإنشاء حساب ${companyName || "جهتكم"} في بوابة الجهات على دربك، لمتابعة المتقدمين على برامجكم.`,
+      "اضغط الزر واختر اسم المستخدم وكلمة المرور. الرابط صالح لمدة 24 ساعة ولمرة واحدة.",
+    ],
+    actionLabel: "إنشاء الحساب",
+    actionUrl: url,
+    footer: "إذا لم تطلب ذلك فتجاهل الرسالة، ولن يُنشأ أي حساب.",
+  });
+  return { subject: `إنشاء حساب بوابة الجهات - ${companyName || "دربك"}`, ...body };
+};
+
+const buildAccountExistsEmail = ({ companyName = "", username = "", loginUrl = "" }) => {
+  const body = emailLayout({
+    title: `${companyName || "جهتكم"} لديها حساب بالفعل`,
+    lines: [
+      "مرحبًا،",
+      `وصلنا طلب لإنشاء حساب ${companyName || "جهتكم"} في بوابة الجهات، لكن الجهة لديها حساب بالفعل${username ? ` باسم المستخدم ${username}` : ""}.`,
+      "ادخل بهذا الحساب، وإذا نسيت كلمة المرور فاضغط «نسيت كلمة المرور» في صفحة الدخول.",
+    ],
+    actionLabel: "صفحة الدخول",
+    actionUrl: loginUrl,
+    footer: "إذا لم تطلب ذلك فتجاهل الرسالة.",
+  });
+  return { subject: `حساب بوابة الجهات - ${companyName || "دربك"}`, ...body };
+};
+
 const sanitizeSignupLink = (link = {}) => ({
   id: toId(link._id || link.id),
   role: link.role || "PROGRAM_MANAGER",
@@ -256,6 +291,11 @@ const createCompanyPortalAuth = ({
   forgotIpLimiter = createAttemptLimiter({ max: 10, windowMs: 60 * 60 * 1000 }),
   forgotEmailLimiter = createAttemptLimiter({ max: 3, windowMs: 60 * 60 * 1000 }),
   signupIpLimiter = createAttemptLimiter({ max: 20, windowMs: 60 * 60 * 1000 }),
+  signupRequestIpLimiter = createAttemptLimiter({ max: 10, windowMs: 60 * 60 * 1000 }),
+  signupRequestEmailLimiter = createAttemptLimiter({ max: 3, windowMs: 60 * 60 * 1000 }),
+  // Companies whose email on file (company contact or a program's
+  // notification email) is exactly this address.
+  findCompaniesForEmail = async () => [],
 } = {}) => {
   const base = String(frontendUrl || "").replace(/\/$/, "");
   const audit = (entry) =>
@@ -318,6 +358,13 @@ const createCompanyPortalAuth = ({
     return ids;
   };
 
+  // One portal account per company.
+  const assertCompanyHasNoAccount = async (companyId) => {
+    if (await repo.countUsersForCompany(companyId)) {
+      throw httpError(409, COMPANY_HAS_ACCOUNT_ERROR, "company_has_account");
+    }
+  };
+
   const createUser = async ({ companyId, name, username, email, role, campaignIds } = {}) => {
     const company = companyId ? await repo.findCompany(companyId) : null;
     if (!company) throw httpError(404, "الجهة غير موجودة.");
@@ -333,6 +380,7 @@ const createCompanyPortalAuth = ({
     if (cleanRole === "PROGRAM_MANAGER" && !ids.length) {
       throw httpError(400, "اختر برنامجًا واحدًا على الأقل لمسؤول البرنامج.");
     }
+    await assertCompanyHasNoAccount(company._id);
     if (await repo.findUserByUsername(cleanUsername)) {
       throw httpError(409, "اسم المستخدم مستخدم مسبقًا.", "username_taken");
     }
@@ -632,11 +680,13 @@ const createCompanyPortalAuth = ({
     if (cleanRole === "PROGRAM_MANAGER" && !ids.length) {
       throw httpError(400, "اختر برنامجًا واحدًا على الأقل لمسؤول البرنامج.");
     }
+    await assertCompanyHasNoAccount(company._id);
     const token = createToken();
     const current = now();
     const link = await repo.insertSignupLink({
       tokenHash: hashToken(token),
       companyId: company._id,
+      email: "",
       role: cleanRole,
       campaignIds: cleanRole === "COMPANY_ADMIN" ? [] : ids,
       expiresAt: new Date(current.getTime() + SIGNUP_LINK_TTL_MS),
@@ -675,6 +725,7 @@ const createCompanyPortalAuth = ({
     if (!company) throw httpError(400, INVALID_SIGNUP_LINK_ERROR, "invalid_token");
     const titles = await programTitlesFor({ companyId: link.companyId, role: link.role, campaignIds: link.campaignIds });
     return {
+      email: link.email || "",
       companyName: company.nameAr || company.name || "",
       companyLogoUrl: company.logoUrl || "",
       programTitles: titles,
@@ -692,13 +743,15 @@ const createCompanyPortalAuth = ({
 
     const cleanName = String(name || "").trim().replace(/\s+/g, " ").slice(0, 120);
     const cleanUsername = normalizeUsername(username);
-    const cleanEmail = normalizeEmail(email);
+    // A link sent to the company's email on file fixes the account email.
+    const cleanEmail = link.email || normalizeEmail(email);
     if (!cleanName) throw httpError(400, "الاسم مطلوب.");
     const usernameError = validateUsername(cleanUsername);
     if (usernameError) throw httpError(400, usernameError);
     if (!isValidEmail(cleanEmail)) throw httpError(400, "البريد الإلكتروني غير صحيح.");
     const passwordError = validatePassword(password, { username: cleanUsername, email: cleanEmail });
     if (passwordError) throw httpError(400, passwordError, "weak_password");
+    await assertCompanyHasNoAccount(link.companyId);
     if (await repo.findUserByUsername(cleanUsername)) {
       throw httpError(409, "اسم المستخدم مستخدم مسبقًا. اختر اسمًا آخر.", "username_taken");
     }
@@ -754,6 +807,56 @@ const createCompanyPortalAuth = ({
     return { ...session, user: sanitizeUser(user), emailStatus };
   };
 
+  // The company asks for an account with its email on file. The answer is
+  // always the same; only that inbox receives the sign-up link.
+  const requestCompanySignup = async ({ email, ip = "" } = {}) => {
+    const cleanEmail = normalizeEmail(email).slice(0, 160);
+    const response = { success: true, message: SIGNUP_REQUEST_MESSAGE };
+    if (!isValidEmail(cleanEmail)) return response;
+    const ipKey = `ip:${ip || "unknown"}`;
+    const emailKey = `email:${cleanEmail}`;
+    if (signupRequestIpLimiter.isLimited(ipKey) || signupRequestEmailLimiter.isLimited(emailKey)) return response;
+    signupRequestIpLimiter.hit(ipKey);
+    signupRequestEmailLimiter.hit(emailKey);
+    const companies = await findCompaniesForEmail(cleanEmail);
+    const seen = new Set();
+    for (const company of (companies || []).slice(0, 5)) {
+      const companyId = toId(company?._id);
+      if (!companyId || seen.has(companyId)) continue;
+      seen.add(companyId);
+      const name = company.nameAr || company.name || "";
+      const existing = await repo.listUsersForCompany(company._id);
+      if (existing.length) {
+        const emailStatus = await deliver({ email: cleanEmail }, buildAccountExistsEmail({
+          companyName: name,
+          username: existing[0].username,
+          loginUrl: `${base}/company-portal/login`,
+        }));
+        audit({ action: "signup_requested_account_exists", actorType: "anonymous", companyId, ip, detail: { emailStatus } });
+        continue;
+      }
+      const token = createToken();
+      await repo.insertSignupLink({
+        tokenHash: hashToken(token),
+        companyId: company._id,
+        email: cleanEmail,
+        role: "COMPANY_ADMIN",
+        campaignIds: [],
+        expiresAt: new Date(now().getTime() + EMAIL_SIGNUP_LINK_TTL_MS),
+        usedAt: null,
+        usedByUserId: null,
+        revokedAt: null,
+        createdBy: "email_verification",
+      });
+      const emailStatus = await deliver({ email: cleanEmail }, buildSignupLinkEmail({
+        companyName: name,
+        url: `${base}/company-portal/register#token=${token}`,
+      }));
+      audit({ action: "signup_link_emailed", actorType: "anonymous", companyId, ip, detail: { emailStatus } });
+    }
+    return response;
+  };
+
   const createAdminViewSession = async ({ campaign, userAgent = "", ip = "" }) => {
     if (!campaign?.companyId) throw httpError(409, "البرنامج غير مرتبط بجهة بعد.");
     const session = await createSession({
@@ -784,6 +887,7 @@ const createCompanyPortalAuth = ({
     getAccessibleCampaign,
     createAdminViewSession,
     createSignupLink,
+    requestCompanySignup,
     listSignupLinks,
     revokeSignupLink,
     describeSignupLink,
@@ -806,7 +910,10 @@ module.exports = {
   buildResetEmail,
   buildPasswordChangedEmail,
   buildAccountCreatedEmail,
+  buildSignupLinkEmail,
   GENERIC_LOGIN_ERROR,
+  SIGNUP_REQUEST_MESSAGE,
+  COMPANY_HAS_ACCOUNT_ERROR,
   INVALID_SIGNUP_LINK_ERROR,
   SIGNUP_LINK_TTL_MS,
   FORGOT_PASSWORD_MESSAGE,

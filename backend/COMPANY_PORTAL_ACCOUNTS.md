@@ -21,7 +21,16 @@ anonymous review links over time.
 
 ## Flows
 
-- Self sign-up (the default): in Admin → برامج التقديم → مسؤولو الجهة, press
+- One account per company (role COMPANY_ADMIN, all programs). The server
+  refuses a second account however it is attempted.
+- Company sign-up (the default): on `/company-portal/login` → «إنشاء حساب
+  للجهة», the company types its email. If it is the company's contact email or
+  a program's applicant-notification email on file, that inbox gets a
+  one-time 24 h link (`/company-portal/register#token=…`); the account email is
+  fixed to it. The answer on screen is the same for any email. If the company
+  already has an account, the email only reminds it of the username.
+  Limits: 3 requests per email and 10 per IP per hour.
+- Fallback when no email is on file: in Admin → برامج التقديم → مسؤولو الجهة, press
   "رابط تسجيل للمسؤول", choose the role and programs, and send the copied link
   (`/company-portal/register#token=…`). It works once, for 7 days. The
   responsible picks their own name, username, email and password, is signed in

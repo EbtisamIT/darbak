@@ -66,3 +66,19 @@ test("theme toggle switches between morning and evening modes", () => {
   fireEvent.click(screen.getByRole("button", { name: "تفعيل الوضع الصباحي" }));
   expect(setTheme).toHaveBeenCalledWith("light");
 });
+
+test("a company with no account asks for a sign-up link with its email on file", async () => {
+  axios.post.mockResolvedValue({ data: { success: true, message: "إذا كان هذا البريد مسجلًا لجهتكم في دربك فسيصلك خلال دقائق رابط لإنشاء الحساب." } });
+  render(<CompanyPortalLoginPage theme="light" setTheme={jest.fn()} />);
+  expect(screen.queryByText(/اطلب رابط التسجيل من فريق دربك/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "إنشاء حساب للجهة" }));
+  expect(screen.getByText(/لكل جهة حساب واحد/)).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "إنشاء حساب للجهة" })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("البريد الإلكتروني"), { target: { value: " hr@rakeez.sa " } });
+  fireEvent.click(screen.getByRole("button", { name: "إرسال رابط إنشاء الحساب" }));
+  await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+    expect.stringContaining("/api/company-portal-auth/signup-request"),
+    { email: "hr@rakeez.sa" }
+  ));
+  expect(await screen.findByText(/فسيصلك خلال دقائق رابط لإنشاء الحساب/)).toBeInTheDocument();
+});

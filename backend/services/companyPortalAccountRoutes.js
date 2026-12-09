@@ -52,6 +52,7 @@ const createMongoCompanyPortalRepository = ({
   findUsersByEmail: (email) => CompanyPortalUser.find({ email }).limit(10).lean(),
   findUserByTokenHash: (field, tokenHash) =>
     CompanyPortalUser.findOne({ [field]: tokenHash }).lean(),
+  countUsersForCompany: (companyId) => CompanyPortalUser.countDocuments({ companyId }),
   listUsersForCompany: (companyId) =>
     CompanyPortalUser.find({ companyId }).sort({ createdAt: 1 }).limit(100).lean(),
   insertUser: async (doc) => (await CompanyPortalUser.create(doc)).toObject(),
@@ -203,6 +204,16 @@ const createCompanyPortalAccountRouter = ({
       res.json({ success: true, username: result.username });
     } catch (error) {
       sendError(res, error, "تعذر حفظ كلمة المرور الآن.");
+    }
+  });
+
+  router.post("/api/company-portal-auth/signup-request", async (req, res) => {
+    noStore(res);
+    try {
+      res.json(await auth.requestCompanySignup({ email: req.body?.email, ip: getClientIp(req) }));
+    } catch (error) {
+      console.error("❌ Company portal signup request error:", error.message);
+      res.json({ success: true, message: "إذا كان هذا البريد مسجلًا لجهتكم في دربك فسيصلك خلال دقائق رابط لإنشاء الحساب. افحص البريد غير المرغوب أيضًا." });
     }
   });
 
@@ -396,8 +407,12 @@ const createCompanyPortalAccountRouter = ({
         auth.listSignupLinks(resolved.company._id),
         auth.listAccessibleCampaigns({ companyId: toId(resolved.company._id), campaignScope: null }),
       ]);
+      const signupEmails = Array.from(new Set([
+        resolved.company.contactEmail,
+        ...programs.map((item) => item.applicationNotificationEmail),
+      ].map((value) => String(value || "").trim().toLowerCase()).filter(Boolean)));
       res.json({
-        company: { id: toId(resolved.company._id), name: resolved.company.nameAr || resolved.company.name },
+        company: { id: toId(resolved.company._id), name: resolved.company.nameAr || resolved.company.name, signupEmails },
         users,
         signupLinks,
         programs: programs.map((item) => ({ id: toId(item._id), title: item.opportunityTitle, status: item.status })),
@@ -508,10 +523,24 @@ const createCompanyPortalAccountRouter = ({
 
 const mountCompanyPortalAccountRoutes = (app, deps) => {
   const repo = createMongoCompanyPortalRepository(deps.models);
+  const { Company, CompanyApplicationCampaign } = deps.models;
+  const findCompaniesForEmail = async (email) => {
+    const [companies, campaigns] = await Promise.all([
+      Company.find({ contactEmail: email }).limit(10).lean(),
+      CompanyApplicationCampaign.find({ applicationNotificationEmail: email, status: { $ne: "archived" } })
+        .limit(20)
+        .lean(),
+    ]);
+    const linked = await Promise.all(campaigns.map((campaign) => deps.ensureCompanyForCampaign(campaign)));
+    const byId = new Map();
+    [...companies, ...linked].filter(Boolean).forEach((company) => byId.set(toId(company._id), company));
+    return Array.from(byId.values());
+  };
   const auth = createCompanyPortalAuth({
     repo,
     sendEmail: deps.sendEmail,
     frontendUrl: deps.frontendUrl,
+    findCompaniesForEmail,
   });
   app.use(createCompanyPortalAccountRouter({ ...deps, auth }));
   return auth;

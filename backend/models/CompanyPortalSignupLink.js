@@ -20,6 +20,9 @@ const companyPortalSignupLinkSchema = new mongoose.Schema(
       type: [{ type: mongoose.Schema.Types.ObjectId, ref: "company_application_campaigns" }],
       default: [],
     },
+    // Set when the link was sent to the company's email on file: the account
+    // then uses this verified email, not one typed in the form.
+    email: { type: String, default: "", trim: true, lowercase: true, maxlength: 160 },
     expiresAt: { type: Date, required: true },
     usedAt: { type: Date, default: null },
     usedByUserId: { type: mongoose.Schema.Types.ObjectId, ref: "company_portal_users", default: null },

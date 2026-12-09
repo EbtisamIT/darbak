@@ -14,7 +14,6 @@ const colors = {
 };
 
 const statusLabels = { invited: "بانتظار تعيين كلمة المرور", active: "مفعّل", disabled: "معطّل" };
-const roleLabels = { COMPANY_ADMIN: "مسؤول الجهة (كل البرامج)", PROGRAM_MANAGER: "مسؤول برامج محددة" };
 const emailMessages = {
   sent: "تم إرسال البريد.",
   not_configured: "لم يُرسل البريد لأن خدمة البريد غير مفعّلة (RESEND_API_KEY).",
@@ -51,7 +50,8 @@ const formatDate = (value) => {
   return new Intl.DateTimeFormat("ar-SA", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Riyadh" }).format(date);
 };
 
-const emptyForm = (campaignId) => ({ name: "", username: "", email: "", role: "PROGRAM_MANAGER", campaignIds: campaignId ? [campaignId] : [] });
+// One account per company, and it manages every program of the company.
+const emptyForm = () => ({ name: "", username: "", email: "", role: "COMPANY_ADMIN", campaignIds: [] });
 
 const copyText = async (text) => {
   try {
@@ -71,7 +71,7 @@ const CompanyPortalUsersAdmin = ({ password, campaignId }) => {
   const [formMode, setFormMode] = useState("");
   const [createdLink, setCreatedLink] = useState(null);
   const [copied, setCopied] = useState(false);
-  const [form, setForm] = useState(() => emptyForm(campaignId));
+  const [form, setForm] = useState(() => emptyForm());
   const headers = { "x-admin-password": password };
 
   const load = useCallback(async () => {
@@ -115,7 +115,7 @@ const CompanyPortalUsersAdmin = ({ password, campaignId }) => {
       `تم إنشاء حساب ${form.username} وإرسال دعوة تعيين كلمة المرور إلى ${form.email}.`
     );
     if (response) {
-      setForm(emptyForm(campaignId));
+      setForm(emptyForm());
       setFormMode("");
     }
   };
@@ -127,8 +127,8 @@ const CompanyPortalUsersAdmin = ({ password, campaignId }) => {
       "link",
       () => axios.post(`${API_BASE_URL}/api/admin/company-portal-signup-links`, {
         campaignId,
-        role: form.role,
-        campaignIds: form.campaignIds,
+        role: "COMPANY_ADMIN",
+        campaignIds: [],
       }, { headers }),
       "تم إنشاء رابط التسجيل. انسخه وأرسله للمسؤول."
     );
@@ -153,36 +153,6 @@ const CompanyPortalUsersAdmin = ({ password, campaignId }) => {
     ? "كل برامج الجهة"
     : (item.campaignIds || []).map(programTitle).join("، "));
 
-  const roleAndPrograms = (
-    <>
-      <select style={inputStyle} value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })} aria-label="صلاحية الحساب">
-        <option value="PROGRAM_MANAGER">{roleLabels.PROGRAM_MANAGER}</option>
-        <option value="COMPANY_ADMIN">{roleLabels.COMPANY_ADMIN}</option>
-      </select>
-      {form.role === "PROGRAM_MANAGER" && (
-        <fieldset style={{ gridColumn: "1 / -1", border: `1px solid ${colors.border}`, borderRadius: 9, padding: "8px 12px", margin: 0 }}>
-          <legend style={{ color: colors.muted, fontSize: 12.5, padding: "0 4px" }}>البرامج المسموح بها</legend>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 16px" }}>
-            {(data?.programs || []).map((program) => (
-              <label key={program.id} style={{ display: "flex", alignItems: "center", gap: 6, color: colors.textSoft, fontSize: 13 }}>
-                <input
-                  type="checkbox"
-                  checked={form.campaignIds.includes(program.id)}
-                  onChange={(event) => setForm({
-                    ...form,
-                    campaignIds: event.target.checked
-                      ? [...form.campaignIds, program.id]
-                      : form.campaignIds.filter((id) => id !== program.id),
-                  })}
-                />
-                {program.title}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-      )}
-    </>
-  );
 
   return (
     <section
@@ -192,16 +162,27 @@ const CompanyPortalUsersAdmin = ({ password, campaignId }) => {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <div>
           <h4 style={{ margin: 0, color: colors.brandStrong, fontSize: 15 }}>مسؤولو الجهة{data?.company?.name ? ` · ${data.company.name}` : ""}</h4>
-          <small style={{ color: colors.muted }}>أرسل للمسؤول رابط تسجيل، فينشئ حسابه بنفسه ثم يدخل من darbak.space/company-portal/login.</small>
+          <small style={{ color: colors.muted, lineHeight: 1.7 }}>
+            حساب واحد لكل جهة يدير كل برامجها. الجهة تنشئه بنفسها من darbak.space/company-portal/login ← «إنشاء حساب للجهة» ببريدها المسجل لدينا.
+          </small>
+          {data?.company && (
+            <small style={{ display: "block", color: (data.company.signupEmails || []).length ? colors.textSoft : "#fbbf24", lineHeight: 1.7 }}>
+              {(data.company.signupEmails || []).length
+                ? <>البريد المعتمد للتسجيل: <span style={{ direction: "ltr", unicodeBidi: "isolate" }}>{data.company.signupEmails.join("، ")}</span></>
+                : "لا يوجد بريد مسجل لهذه الجهة، فلن تستطيع التسجيل بنفسها. أضف بريد الإشعارات في البرنامج أو أرسل لها رابط تسجيل."}
+            </small>
+          )}
         </div>
+        {users.length === 0 && (
         <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
           <button type="button" style={buttonStyle(formMode === "link" ? "ghost" : "primary")} onClick={() => toggleMode("link")}>
-            {formMode === "link" ? "إلغاء" : "رابط تسجيل للمسؤول"}
+            {formMode === "link" ? "إلغاء" : "رابط تسجيل للجهة"}
           </button>
           <button type="button" style={buttonStyle()} onClick={() => toggleMode("account")}>
             {formMode === "account" ? "إلغاء" : "إنشاء الحساب بنفسي"}
           </button>
         </div>
+        )}
       </div>
 
       {message && <p style={{ margin: 0, color: colors.brand, fontSize: 13, lineHeight: 1.7 }}>{message}</p>}
@@ -225,9 +206,8 @@ const CompanyPortalUsersAdmin = ({ password, campaignId }) => {
       {formMode === "link" && (
         <form onSubmit={createSignupLink} style={{ display: "grid", gap: 9, gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
           <small style={{ gridColumn: "1 / -1", color: colors.textSoft, lineHeight: 1.7 }}>
-            المسؤول يختار اسمه واسم المستخدم وكلمة المرور بنفسه. أنت تحدد هنا البرامج التي سيراها فقط.
+            رابط لمرة واحدة صالح 7 أيام، تنسخه وترسله للجهة إذا تعذر عليها التسجيل ببريدها. ينشئ حساب الجهة الوحيد ويرى كل برامجها.
           </small>
-          {roleAndPrograms}
           <button type="submit" disabled={busy === "link"} style={{ ...buttonStyle("primary"), gridColumn: "1 / -1", padding: "10px 12px" }}>
             {busy === "link" ? "جارٍ الإنشاء..." : "إنشاء رابط التسجيل ونسخه"}
           </button>
@@ -239,7 +219,6 @@ const CompanyPortalUsersAdmin = ({ password, campaignId }) => {
           <input style={inputStyle} placeholder="اسم المسؤول" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required />
           <input style={{ ...inputStyle, direction: "ltr" }} placeholder="username" value={form.username} onChange={(event) => setForm({ ...form, username: event.target.value.toLowerCase() })} autoCapitalize="none" required />
           <input style={{ ...inputStyle, direction: "ltr" }} type="email" placeholder="email@company.com" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required />
-          {roleAndPrograms}
           <button type="submit" disabled={busy === "create"} style={{ ...buttonStyle("primary"), gridColumn: "1 / -1", padding: "10px 12px" }}>
             {busy === "create" ? "جارٍ الإنشاء..." : "إنشاء الحساب وإرسال دعوة تعيين كلمة المرور"}
           </button>
@@ -273,7 +252,7 @@ const CompanyPortalUsersAdmin = ({ password, campaignId }) => {
       {!data && !error ? (
         <small style={{ color: colors.muted }}>جارٍ التحميل...</small>
       ) : users.length === 0 ? (
-        <small style={{ color: colors.muted }}>لا يوجد مسؤولون لهذه الجهة بعد. أنشئ رابط تسجيل وأرسله للمسؤول.</small>
+        <small style={{ color: colors.muted }}>لم تنشئ الجهة حسابها بعد.</small>
       ) : (
         <div style={{ display: "grid", gap: 8 }}>
           {users.map((user) => (
