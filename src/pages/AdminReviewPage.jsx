@@ -12,6 +12,7 @@ import OpportunityLinkAlerts from "../components/opportunityAdmin/OpportunityLin
 import OpportunityAutoFetch from "../components/opportunityAdmin/OpportunityAutoFetch";
 import OpportunityFormFields from "../components/opportunityInbox/OpportunityFormFields";
 import StudentFeedbackControls from "../components/StudentFeedbackControls";
+import CompanyPortalUsersAdmin from "../components/CompanyPortalUsersAdmin";
 
 const adminColors = {
   brand: "#66d0c3",
@@ -1107,6 +1108,7 @@ export default function AdminReviewPage() {
   const [companyApplicationSearch, setCompanyApplicationSearch] = useState("");
   const [companyApplicationMessages, setCompanyApplicationMessages] = useState({});
   const [companyCampaigns, setCompanyCampaigns] = useState([]);
+  const [openPortalUsersCampaignId, setOpenPortalUsersCampaignId] = useState("");
   const [companies, setCompanies] = useState([]);
   const [companySuggestions, setCompanySuggestions] = useState([]);
   const [companySuggestionFilter, setCompanySuggestionFilter] = useState("unadded");
@@ -2596,6 +2598,15 @@ export default function AdminReviewPage() {
     } catch {
       setMessage(link);
     }
+  };
+
+  // Opens the applicant portal with admin authority in a new tab. The tab
+  // inherits this tab's session storage (admin password), so a copied link
+  // opened anywhere else cannot open the portal.
+  const openCompanyApplicantsPortal = (campaignId) => {
+    if (!campaignId) return;
+    const opened = window.open(`/company-portal/admin-view/${encodeURIComponent(campaignId)}`, "_blank");
+    if (!opened) window.location.assign(`/company-portal/admin-view/${encodeURIComponent(campaignId)}`);
   };
 
   const copyCompanyApplicantsLink = async (campaign = {}) => {
@@ -6280,7 +6291,7 @@ export default function AdminReviewPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => copyCompanyApplicantsLink(campaign)}
+                        onClick={() => openCompanyApplicantsPortal(campaignId)}
                         style={{
                           background: "rgba(125,219,205,0.1)",
                           color: adminColors.brandStrong,
@@ -6292,7 +6303,45 @@ export default function AdminReviewPage() {
                           fontWeight: 800,
                         }}
                       >
-                        نسخ رابط المتقدمين
+                        فتح بوابة المتقدمين
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenPortalUsersCampaignId((current) =>
+                            current === campaignId ? "" : campaignId
+                          )
+                        }
+                        aria-expanded={openPortalUsersCampaignId === campaignId}
+                        style={{
+                          background: "transparent",
+                          color: adminColors.brandStrong,
+                          border: `1px solid ${adminColors.inputBorder}`,
+                          borderRadius: 10,
+                          padding: "9px 13px",
+                          cursor: "pointer",
+                          fontFamily: "inherit",
+                          fontWeight: 800,
+                        }}
+                      >
+                        مسؤولو الجهة
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyCompanyApplicantsLink(campaign)}
+                        title="رابط المراجعة القديم بدون حساب. يبقى يعمل مؤقتًا حتى تنتقل الجهة إلى حسابات المسؤولين."
+                        style={{
+                          background: "transparent",
+                          color: adminColors.muted,
+                          border: `1px dashed ${adminColors.inputBorder}`,
+                          borderRadius: 10,
+                          padding: "9px 13px",
+                          cursor: "pointer",
+                          fontFamily: "inherit",
+                          fontWeight: 700,
+                        }}
+                      >
+                        نسخ الرابط القديم
                       </button>
                       <button
                         type="button"
@@ -6311,6 +6360,9 @@ export default function AdminReviewPage() {
                         أرشفة
                       </button>
                     </div>
+                    {openPortalUsersCampaignId === campaignId && (
+                      <CompanyPortalUsersAdmin password={password} campaignId={campaignId} />
+                    )}
                   </article>
                 );
               })}
