@@ -13,6 +13,7 @@ const {
   RESET_TOKEN_TTL_MS,
   SIGNUP_LINK_TTL_MS,
   INVALID_SIGNUP_LINK_ERROR,
+  SIGNUP_REQUEST_MESSAGE,
 } = require("../services/companyPortalAuth");
 const { createCompanyPortalAccountRouter } = require("../services/companyPortalAccountRoutes");
 
@@ -42,6 +43,7 @@ const createMemoryRepo = () => {
     findUsersByEmail: async (email) => clone(db.users.filter((user) => user.email === email)),
     findUserByTokenHash: async (field, hash) => clone(db.users.find((user) => user[field] === hash)),
     listUsersForCompany: async (companyId) => clone(db.users.filter((user) => user.companyId === String(companyId))),
+    countUsersForCompany: async (companyId) => db.users.filter((user) => user.companyId === String(companyId)).length,
     insertUser: async (doc) => {
       if (db.users.some((user) => user.username === doc.username)) {
         const error = new Error("duplicate");
@@ -124,8 +126,10 @@ const setup = ({ clock } = {}) => {
     loginUserLimiter: createAttemptLimiter({ max: 8, windowMs: 15 * 60000, now: () => time }),
     forgotIpLimiter: createAttemptLimiter({ max: 1000, windowMs: 60000, now: () => time }),
     forgotEmailLimiter: createAttemptLimiter({ max: 3, windowMs: 3600000, now: () => time }),
+    findCompaniesForEmail: async (email) =>
+      repo.db.companies.filter((company) => company.contactEmail === email),
   });
-  const companyA = { _id: oid(), name: "ركيز", nameAr: "ركيز" };
+  const companyA = { _id: oid(), name: "ركيز", nameAr: "ركيز", contactEmail: "hr@rakeez.sa" };
   const companyB = { _id: oid(), name: "شركة أخرى" };
   repo.db.companies.push(companyA, companyB);
   const campaignA1 = { _id: oid(), companyId: companyA._id, opportunityTitle: "تدريب المحاسبة", status: "open" };
@@ -555,10 +559,21 @@ test("a company responsible creates their own account from a one-time signup lin
 
 test("signup links reject bad input without being used up, and expire or can be revoked", async () => {
   const ctx = setup();
-  await createActiveUser(ctx);
+  // Takes the username "noura.rakeez" in the other company.
+  await createActiveUser(ctx, { companyId: ctx.companyB._id, campaignIds: [ctx.campaignB1._id] });
+
+  // Expired link.
+  const expired = tokenFromUrl((await ctx.auth.createSignupLink({ companyId: ctx.companyA._id, role: "COMPANY_ADMIN" })).url);
+  ctx.advance(SIGNUP_LINK_TTL_MS + 1000);
+  await assert.rejects(ctx.auth.registerWithSignupLink({ token: expired, ...registration({ username: "late.user" }) }), { message: INVALID_SIGNUP_LINK_ERROR });
+
+  // Revoked link.
+  const revoked = await ctx.auth.createSignupLink({ companyId: ctx.companyA._id, role: "PROGRAM_MANAGER", campaignIds: [ctx.campaignA2._id] });
+  await ctx.auth.revokeSignupLink(revoked.link.id);
+  await assert.rejects(ctx.auth.registerWithSignupLink({ token: tokenFromUrl(revoked.url), ...registration({ username: "revoked.user" }) }), { status: 400 });
+
   const { url } = await ctx.auth.createSignupLink({ companyId: ctx.companyA._id, role: "COMPANY_ADMIN" });
   const token = tokenFromUrl(url);
-
   await assert.rejects(ctx.auth.registerWithSignupLink({ token, ...registration({ password: "short1" }) }), { status: 400 });
   await assert.rejects(
     ctx.auth.registerWithSignupLink({ token, ...registration({ username: "noura.rakeez" }) }),
@@ -572,21 +587,68 @@ test("signup links reject bad input without being used up, and expire or can be 
   const context = await ctx.auth.authenticate(result.token);
   assert.strictEqual(context.campaignScope, null);
 
-  // Expired link.
-  const expired = tokenFromUrl((await ctx.auth.createSignupLink({ companyId: ctx.companyA._id, role: "COMPANY_ADMIN" })).url);
-  ctx.advance(SIGNUP_LINK_TTL_MS + 1000);
-  await assert.rejects(ctx.auth.registerWithSignupLink({ token: expired, ...registration({ username: "late.user" }) }), { message: INVALID_SIGNUP_LINK_ERROR });
-
-  // Revoked link.
-  const fresh = await ctx.auth.createSignupLink({ companyId: ctx.companyA._id, role: "PROGRAM_MANAGER", campaignIds: [ctx.campaignA2._id] });
-  await ctx.auth.revokeSignupLink(fresh.link.id);
-  await assert.rejects(ctx.auth.registerWithSignupLink({ token: tokenFromUrl(fresh.url), ...registration({ username: "revoked.user" }) }), { status: 400 });
-
   // A program manager link needs a program of that company.
   await assert.rejects(
-    ctx.auth.createSignupLink({ companyId: ctx.companyA._id, role: "PROGRAM_MANAGER", campaignIds: [ctx.campaignB1._id] }),
+    ctx.auth.createSignupLink({ companyId: ctx.companyB._id, role: "PROGRAM_MANAGER", campaignIds: [ctx.campaignA1._id] }),
     { status: 400 }
   );
+});
+
+test("one account per company: further links and admin-made accounts are refused", async () => {
+  const ctx = setup();
+  const first = await ctx.auth.createSignupLink({ companyId: ctx.companyA._id, role: "COMPANY_ADMIN" });
+  const second = await ctx.auth.createSignupLink({ companyId: ctx.companyA._id, role: "COMPANY_ADMIN" });
+  await ctx.auth.registerWithSignupLink({ token: tokenFromUrl(first.url), ...registration() });
+
+  await assert.rejects(
+    ctx.auth.registerWithSignupLink({ token: tokenFromUrl(second.url), ...registration({ username: "second.user" }) }),
+    { status: 409, code: "company_has_account" }
+  );
+  await assert.rejects(ctx.auth.createSignupLink({ companyId: ctx.companyA._id, role: "COMPANY_ADMIN" }), { code: "company_has_account" });
+  await assert.rejects(
+    ctx.auth.createUser({ companyId: ctx.companyA._id, name: "x", username: "admin.made", email: "x@rakeez.sa", role: "COMPANY_ADMIN" }),
+    { code: "company_has_account" }
+  );
+  assert.strictEqual(ctx.repo.db.users.filter((user) => user.companyId === ctx.companyA._id).length, 1);
+});
+
+test("a company signs itself up with its email on file; others get the same answer and nothing", async () => {
+  const ctx = setup();
+  const unknown = await ctx.auth.requestCompanySignup({ email: "someone@else.sa", ip: "1.1.1.1" });
+  assert.strictEqual(unknown.message, SIGNUP_REQUEST_MESSAGE);
+  assert.strictEqual(ctx.emails.length, 0);
+  assert.strictEqual(ctx.repo.db.signupLinks.length, 0);
+
+  const known = await ctx.auth.requestCompanySignup({ email: " HR@Rakeez.sa ", ip: "1.1.1.1" });
+  assert.deepStrictEqual(known, unknown, "same answer whether or not the email is on file");
+  const message = ctx.emails.at(-1);
+  assert.strictEqual(message.recipient, "hr@rakeez.sa");
+  const token = tokenFromEmail(message);
+  assert.ok(message.text.includes("/company-portal/register#token="));
+  assert.ok(!JSON.stringify(ctx.repo.db.signupLinks).includes(token));
+
+  const info = await ctx.auth.describeSignupLink(token);
+  assert.strictEqual(info.email, "hr@rakeez.sa");
+  assert.strictEqual(info.role, "COMPANY_ADMIN");
+
+  // The verified email wins over whatever is typed in the form.
+  const result = await ctx.auth.registerWithSignupLink({ token, ...registration({ email: "attacker@evil.sa" }) });
+  assert.strictEqual(result.user.email, "hr@rakeez.sa");
+  assert.strictEqual(result.user.role, "COMPANY_ADMIN");
+  assert.strictEqual((await ctx.auth.authenticate(result.token)).campaignScope, null);
+
+  // Asking again only reminds them of the existing account.
+  const before = ctx.repo.db.signupLinks.length;
+  await ctx.auth.requestCompanySignup({ email: "hr@rakeez.sa", ip: "1.1.1.2" });
+  assert.strictEqual(ctx.repo.db.signupLinks.length, before);
+  assert.ok(ctx.emails.at(-1).text.includes("reem.hr"));
+  assert.ok(!/#token=/.test(ctx.emails.at(-1).text));
+
+  // Per-email limit: 3 requests per hour.
+  await ctx.auth.requestCompanySignup({ email: "hr@rakeez.sa", ip: "1.1.1.3" });
+  const sent = ctx.emails.length;
+  await ctx.auth.requestCompanySignup({ email: "hr@rakeez.sa", ip: "1.1.1.4" });
+  assert.strictEqual(ctx.emails.length, sent);
 });
 
 test("signup link HTTP routes: admin only to create, public register signs the user in", async () => {
@@ -624,6 +686,10 @@ test("signup link HTTP routes: admin only to create, public register signs the u
       body: { token, name: "x", username: "other.user", email: "o@rakeez.sa", password: "Rakeez-team-2026" },
     });
     assert.strictEqual(again.status, 400);
+
+    const request = await call("POST", "/api/company-portal-auth/signup-request", { body: { email: "nobody@else.sa" } });
+    assert.strictEqual(request.status, 200);
+    assert.strictEqual(request.json.message, SIGNUP_REQUEST_MESSAGE);
 
     const revokeDenied = await call("DELETE", `/api/admin/company-portal-signup-links/${created.json.link.id}`);
     assert.strictEqual(revokeDenied.status, 401);

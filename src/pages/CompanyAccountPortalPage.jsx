@@ -15,7 +15,7 @@ import "./companyPortal.css";
 // Shown when a preview link made for Darbak's team is opened by anyone else,
 // usually a company responsible the link was forwarded to.
 const COMPANY_VISITOR_MESSAGE =
-  "هذا الرابط مخصص لفريق دربك للمعاينة. إذا كنت مسؤول الجهة فادخل بحسابك من صفحة دخول الجهات، وإذا ما عندك حساب اطلب رابط التسجيل من فريق دربك.";
+  "هذا الرابط مخصص لفريق دربك للمعاينة. إذا كنت مسؤول الجهة فادخل بحسابك من صفحة دخول الجهات، وإذا ما عند جهتك حساب فاضغط «إنشاء حساب للجهة» في نفس الصفحة.";
 
 // Same path as App.js ADMIN_REVIEW_PATH.
 const ADMIN_REVIEW_PATH = "/darbak-owner-review-2026";

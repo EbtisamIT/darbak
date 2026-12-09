@@ -159,8 +159,13 @@
 .cp-auth-card h1 { margin: 0 0 6px; font-size: 28px; color: var(--app-text); }
 .cp-muted { margin: 0; color: var(--app-muted); font-size: 14px; line-height: 1.8; }
 .cp-form { display: grid; gap: 14px; margin-top: 10px; }
-.cp-form label { display: grid; gap: 7px; color: var(--app-text); font-size: 14px; font-weight: 700; }
+.cp-form label,
+.cp-field-static { display: grid; gap: 7px; color: var(--app-text); font-size: 14px; font-weight: 700; }
 .cp-form .cp-button { width: 100%; }
+.cp-auth-divider { display: flex; align-items: center; gap: 10px; margin-top: 4px; color: var(--app-muted); font-size: 13px; }
+.cp-auth-divider::before,
+.cp-auth-divider::after { content: ""; flex: 1; height: 1px; background: var(--app-border); }
+.cp-readonly-value { min-height: 46px; display: flex; align-items: center; padding: 0 14px; border-radius: 12px; border: 1px dashed var(--app-border); color: var(--app-text-soft); font-weight: 600; }
 .cp-hint { color: var(--app-muted); font-size: 12px; font-weight: 500; }
 .cp-center { text-align: center; }
 .cp-register-scope { padding: 12px 14px; border-radius: 12px; background: var(--app-brand-soft); border: 1px solid var(--app-brand-border); }

@@ -70,21 +70,34 @@ const CompanyPortalLoginPage = ({ theme, setTheme }) => {
     }
   };
 
-  const forgot = async (event) => {
+  const switchMode = (next) => {
+    setMode(next);
+    setError("");
+    setNotice("");
+  };
+
+  // "forgot" and "signup" both send a link to an email and always get the
+  // same answer, whether or not the email is known.
+  const requestByEmail = async (event) => {
     event.preventDefault();
     if (!email.trim()) {
-      setError("أدخل بريدك الإلكتروني.");
+      setError("أدخل البريد الإلكتروني.");
       return;
     }
+    const isSignup = mode === "signup";
+    const fallback = isSignup
+      ? "إذا كان هذا البريد مسجلًا لجهتكم في دربك فسيصلك خلال دقائق رابط لإنشاء الحساب."
+      : "إذا كان البريد مرتبطًا بحساب فسيصلك رابط إعادة التعيين.";
     setBusy(true);
     setError("");
     try {
-      const { data } = await axios.post(`${API_BASE_URL}/api/company-portal-auth/forgot-password`, {
-        email: email.trim(),
-      });
-      setNotice(data?.message || "إذا كان البريد مرتبطًا بحساب فسيصلك رابط إعادة التعيين.");
+      const { data } = await axios.post(
+        `${API_BASE_URL}/api/company-portal-auth/${isSignup ? "signup-request" : "forgot-password"}`,
+        { email: email.trim() }
+      );
+      setNotice(data?.message || fallback);
     } catch {
-      setNotice("إذا كان البريد مرتبطًا بحساب فسيصلك رابط إعادة التعيين.");
+      setNotice(fallback);
     } finally {
       setBusy(false);
     }
@@ -93,7 +106,7 @@ const CompanyPortalLoginPage = ({ theme, setTheme }) => {
   return (
     <CompanyPortalAuthShell theme={theme} setTheme={setTheme}>
       <p className="cp-eyebrow">دربك</p>
-      <h1>بوابة الجهات</h1>
+      <h1>{mode === "signup" ? "إنشاء حساب للجهة" : "بوابة الجهات"}</h1>
       {mode === "login" ? (
         <form className="cp-form" onSubmit={login} noValidate>
           <p className="cp-muted">ادخل لمتابعة المتقدمين على برامجكم.</p>
@@ -125,18 +138,26 @@ const CompanyPortalLoginPage = ({ theme, setTheme }) => {
           <button type="submit" className="cp-button" disabled={busy}>
             {busy ? "جارٍ الدخول..." : "دخول"}
           </button>
-          <button
-            type="button"
-            className="cp-link-button"
-            onClick={() => { setMode("forgot"); setError(""); setNotice(""); }}
-          >
+          <button type="button" className="cp-link-button" onClick={() => switchMode("forgot")}>
             نسيت كلمة المرور؟
           </button>
-          <p className="cp-muted cp-center">ما عندك حساب؟ اطلب رابط التسجيل من فريق دربك.</p>
+          <div className="cp-auth-divider"><span>جهتكم ما عندها حساب؟</span></div>
+          <button type="button" className="cp-button is-ghost" onClick={() => switchMode("signup")}>
+            إنشاء حساب للجهة
+          </button>
         </form>
       ) : (
-        <form className="cp-form" onSubmit={forgot} noValidate>
-          <p className="cp-muted">أدخل البريد المسجل لحسابك وسنرسل لك رابطًا لتعيين كلمة مرور جديدة.</p>
+        <form className="cp-form" onSubmit={requestByEmail} noValidate>
+          {mode === "signup" ? (
+            <>
+              <p className="cp-muted">
+                أدخل بريد جهتكم المسجل لدى دربك، وهو البريد الذي تصلكم عليه إشعارات المتقدمين. سنرسل عليه رابطًا تنشئ منه الحساب بنفسك.
+              </p>
+              <p className="cp-hint">لكل جهة حساب واحد يدير كل برامجها.</p>
+            </>
+          ) : (
+            <p className="cp-muted">أدخل البريد المسجل لحسابك وسنرسل لك رابطًا لتعيين كلمة مرور جديدة.</p>
+          )}
           {error && <p className="cp-alert is-error" role="alert">{error}</p>}
           {notice ? (
             <p className="cp-alert is-success" role="status">{notice}</p>
@@ -154,15 +175,11 @@ const CompanyPortalLoginPage = ({ theme, setTheme }) => {
                 />
               </label>
               <button type="submit" className="cp-button" disabled={busy}>
-                {busy ? "جارٍ الإرسال..." : "إرسال رابط إعادة التعيين"}
+                {busy ? "جارٍ الإرسال..." : mode === "signup" ? "إرسال رابط إنشاء الحساب" : "إرسال رابط إعادة التعيين"}
               </button>
             </>
           )}
-          <button
-            type="button"
-            className="cp-link-button"
-            onClick={() => { setMode("login"); setError(""); setNotice(""); }}
-          >
+          <button type="button" className="cp-link-button" onClick={() => switchMode("login")}>
             العودة لتسجيل الدخول
           </button>
         </form>
