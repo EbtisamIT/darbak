@@ -81,6 +81,16 @@ export default function OpportunityInbox({ password, refreshKey = 0, formOptions
     </form>
     {error && <p className="oi-error" role="alert">{error}</p>}{message && <p role="status">{message}</p>}
     {detail && <section className="oi-detail" aria-label="تفاصيل المرشح"><div className="oi-heading"><h2>{detail.candidate.title || "مرشح جديد"}</h2><button disabled={busy} onClick={() => { setDetail(null); setMode(""); }}>إغلاق</button></div>
+      {detail.candidate.discoveryKey && <details>
+        <summary>المصدر وأدلة التقديم</summary>
+        {detail.candidate.postedAt && <p>تاريخ الإعلان {new Date(detail.candidate.postedAt).toLocaleDateString("ar-SA-u-ca-gregory", { timeZone: "Asia/Riyadh" })}</p>}
+        {detail.candidate.discoveryLastSeenAt && <p>آخر رصد {new Date(detail.candidate.discoveryLastSeenAt).toLocaleDateString("ar-SA-u-ca-gregory", { timeZone: "Asia/Riyadh" })}</p>}
+        {detail.candidate.rawContent && <p>{detail.candidate.rawContent}</p>}
+        {(detail.candidate.discoveryChannels || []).map((channel, index) => <div key={index}>
+          <p dir="auto">{[channel.channelType, channel.destinationEmail || channel.applicationUrl, channel.sourceUrl].filter(Boolean).join(" · ")}</p>
+          <p>{channel.emailEvidenceText || channel.applicationEvidenceText || channel.evidenceText}</p>
+        </div>)}
+      </details>}
       {["edit", "create"].includes(mode) ? <CandidateEditor key={`${detail.candidate._id || "new"}-${mode}`} candidate={detail.candidate} formOptions={formOptions} busy={busy} onCancel={() => setDetail(null)} onSave={(data) => mutate(mode === "create" ? "post" : "patch", mode === "create" ? "" : `/${data._id}`, data)} /> :
         mode === "compare" ? <CandidateComparison key={detail.candidate._id} detail={detail} busy={busy} onApply={(fields, expectedUpdatedAt) => {
           if (window.confirm("تطبيق الحقول المختارة فقط على الفرصة الحالية؟")) mutate("post", `/${detail.candidate._id}/apply-update`, { fields, expectedUpdatedAt });

@@ -20,7 +20,7 @@ function validSchedulerToken(header, secret) {
 
 function mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
   env = process.env, isConnected = () => mongoose.connection.readyState === 1,
-  run = runAutoApplySupplyDiscovery, sweep = runAutoApplySupplyVerificationSweep, reports = mongoRuns(), shadowReport = shadowSupplyReport,
+  run = runAutoApplySupplyDiscovery, unified = false, sweep = runAutoApplySupplyVerificationSweep, reports = mongoRuns(), shadowReport = shadowSupplyReport,
   countSupply = async () => {
     const [byStatus, eligible] = await Promise.all([
       Supply.aggregate([{ $group: { _id: "$verificationStatus", count: { $sum: 1 } } }]),
@@ -60,7 +60,8 @@ function mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
   const launch = (trigger, execute = run) => async (_req, res) => {
     try {
       const result = await execute({ trigger, env });
-      const status = result.status === "already_running" ? 409 : result.status === "failed" ? 502 : 200;
+      const status = result.status === "already_running" || result.skipped === "BUSY" ? 409 :
+        result.status === "failed" || result.error === "AUTO_FETCH_FAILED" ? 502 : 200;
       res.status(status).json(result);
       if (trigger !== "admin" && result.finishedAt) {
         void shadowReport().then(({ warnings }) => {
@@ -77,7 +78,7 @@ function mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
   app.post("/api/internal/auto-apply-supply/run", enabled, authenticateScheduler, shadowOnly, ready, launch("scheduler"));
   app.post("/api/internal/auto-apply-supply/verification/run", enabled, authenticateScheduler, shadowOnly, ready,
     launch("verification", sweep));
-  app.post("/api/admin/auto-apply-supply/run", enabled, requireAdmin, ready, launch("admin"));
+  app.post("/api/admin/auto-apply-supply/run", requireAdmin, shadowOnly, ready, launch("admin"));
   const canaryEnabled = (_req, res, next) => {
     res.set("Cache-Control", "no-store");
     if (env.AUTO_APPLY_SUPPLY_CANARY_ENABLED !== "true") return res.sendStatus(404);
@@ -200,7 +201,7 @@ function mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
       if (!state.realSendingOff || !state.standardCollectorOff || !state.searchConfigured || !state.openAiConfigured) {
         return res.status(409).json({ error: "CANARY_PREREQUISITES_NOT_MET" });
       }
-      if (!state.nextSlot) return res.status(409).json({ error: "CANARY_SLOT_UNAVAILABLE" });
+      if (unified || !state.nextSlot) return res.status(409).json({ error: "CANARY_SLOT_UNAVAILABLE" });
       const retryCandidateIds = state.nextSlot === 5 ? priorCanaryIds(records.find((item) => item.canarySlot === 4)) :
         state.nextSlot === 4 ? priorCanaryIds(records.find((item) => item.canarySlot === 3)) :
         state.nextSlot === 3 ? (records.find((item) => item.canarySlot === 1)?.metrics?.candidateIds || []).slice(0, 1) : [];

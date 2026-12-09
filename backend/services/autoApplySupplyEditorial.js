@@ -7,7 +7,7 @@ const Channel = require("../models/AutoApplyEmailChannel");
 const { programType } = require("./autoApplySupplyExtraction");
 const { normalizeCompanyComparable: comparable } = require("./companyDirectorySeeds");
 const { blockedInbox } = require("./autoApplyEmailNetwork");
-const { trainingEmailEvidence } = require("./autoApplySupplyClassificationPolicy");
+const { trainingEmailEvidence, classifyByPolicy } = require("./autoApplySupplyClassificationPolicy");
 const { ingestSupply, supplyDedupeKey, urlIdentity, eligibleSupplyFilter } = require("./autoApplySupply");
 const { supplyBootstrapInventory } = require("./autoApplySupplyBootstrap");
 const { sourceUrl, sourceFields, closingTime, activeSource, publishedDestination, openCampaign,
@@ -213,4 +213,39 @@ async function approveEditorialEmail(id, body, now = new Date()) {
   return result.record;
 }
 
-module.exports = { publishedObservation, equivalent, explicitConfirmation, prepareEditorial, importEditorial, editorialReport, approveEditorialEmail };
+async function bridgePublishedOpportunity(opportunityId, candidate, { evidenceOnly = false, now = new Date() } = {}) {
+  const row = await Opportunity.findById(opportunityId).select(sourceFields).lean();
+  if (!activeSource(row, now)) return null;
+  const destination = publishedDestination(row);
+  if (!destination) return null;
+  const campaigns = await loadCampaigns([row]);
+  const channel = destination.destinationEmail && await Channel.find({
+    email: destination.destinationEmail, verificationStatus: "verified",
+  }).lean().then((rows) => rows.find((item) => reviewedEmail(item, row, now)));
+  let observation = publishedObservation(row, { candidate, campaign: campaigns.get(row.companyApplicationCampaignId), channel, now });
+  if (!observation) return null;
+  const exactEmails = destination.channelType === "EMAIL" ? (candidate.discoveryChannels || []).filter((item) =>
+    item.channelType === "EMAIL" && item.destinationEmail === destination.destinationEmail &&
+    comparable(item.employerName || item.companyName) === comparable(row.organizationName) &&
+    comparable(item.opportunityTitle) === comparable(row.title) &&
+    ["OFFICIAL_EMPLOYER", "OFFICIAL_ATS"].includes(item.sourceRole)) : [];
+  for (const item of exactEmails) {
+    const proof = classifyByPolicy(item, { isTrainingRelevant: true, evidenceQuotes: [] }, now);
+    if (proof.status !== "VERIFIED" || !proof.emailExplicitlySupported) continue;
+    observation = { ...observation, emailTrainingConfirmed: true, verificationStatus: "VERIFIED",
+      verificationSource: "OFFICIAL_DISCOVERY_APPLICATION_EVIDENCE",
+      verificationReason: proof.reason, emailEvidenceText: trainingEmailEvidence(item, item.opportunityTitle).quote,
+      officialApplicationSourceUrl: item.officialApplicationSourceUrl || item.sourceUrl,
+      ...(proof.effectiveDeadline ? { expiresAt: proof.effectiveDeadline } : {}),
+    };
+    break;
+  }
+  if (evidenceOnly && observation.verificationSource !== "OFFICIAL_DISCOVERY_APPLICATION_EVIDENCE") return null;
+  const identities = [{ dedupeKey: supplyDedupeKey(observation) }, { sourceOpportunityId: row._id }];
+  if (observation.applicationUrl) identities.push({ applicationUrl: observation.applicationUrl });
+  if (observation.destinationEmail) identities.push({ destinationEmail: observation.destinationEmail });
+  const canonical = await Supply.find({ channelType: observation.channelType, $or: identities }).limit(100).lean();
+  return importEditorial({ canonical, planned: [observation] }, { now });
+}
+
+module.exports = { publishedObservation, equivalent, explicitConfirmation, prepareEditorial, importEditorial, editorialReport, approveEditorialEmail, bridgePublishedOpportunity };

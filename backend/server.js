@@ -20338,7 +20338,12 @@ app.post(
 );
 
 app.use('/api/internal/opportunity-discovery/import', createOpportunityImportRouter());
-require("./services/autoApplySupplyCollectorRoutes").mountAutoApplySupplyCollectorRoutes(app, requireAdmin);
+const opportunityAutoFetcher = createOpportunityAutoFetcher({ useShared: true,
+  sanitize: (body) => sanitizeOpportunityPayload(body), onChange: () => invalidateOpportunityReadCache() });
+require("./services/autoApplySupplyCollectorRoutes").mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
+  unified: true,
+  run: () => opportunityAutoFetcher.run(),
+});
 
 const invalidateOpportunityReadCache = () => {
   for (const key of readCache.keys()) {
@@ -20395,6 +20400,7 @@ app.use('/api/admin/opportunity-candidates', createOpportunityCandidateRouter({
   hydrateDarbakOpportunityFromCampaign,
   containsBlockedTerms,
   onPublish: invalidateOpportunityReadCache,
+  sharedDiscovery: opportunityAutoFetcher,
 }));
 
 
@@ -20539,7 +20545,6 @@ app.get('/api/admin/interview-questions', requireAdmin, async (req, res) => {
 });
 
 const opportunityLinkChecker = createOpportunityLinkChecker({ onChange: invalidateOpportunityReadCache });
-const opportunityAutoFetcher = createOpportunityAutoFetcher({ sanitize: (body) => sanitizeOpportunityPayload(body), onChange: invalidateOpportunityReadCache });
 
 // Quick add: reads a pasted advert (link or text) and returns a draft for the
 // admin form. Nothing is saved here; the admin reviews and saves as usual.

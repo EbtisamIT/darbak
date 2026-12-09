@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
-const { runAutoApplySupplyDiscovery } = require("../services/autoApplySupplyCollector");
+const { collectSharedOpportunityDiscovery } = require("../services/sharedOpportunityDiscovery");
+const { createOpportunityAutoFetcher } = require("../services/opportunityAutoFetch");
 
 async function main() {
   const args = process.argv.slice(2);
@@ -18,14 +19,15 @@ async function main() {
     }
   }
   if (!preview) {
-    if (process.env.AUTO_APPLY_SUPPLY_COLLECTOR_ENABLED !== "true") throw new Error("SUPPLY_COLLECTOR_DISABLED");
+    if (process.env.AUTO_APPLY_REAL_SEND_ENABLED !== "false") throw new Error("SHADOW_GUARD_ACTIVE");
     if (!process.env.MONGO_URI) throw new Error("MONGO_URI_REQUIRED");
     await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 8000 });
   }
   try {
-    const report = await runAutoApplySupplyDiscovery({ preview });
+    const report = preview ? await collectSharedOpportunityDiscovery({ preview: true }) :
+      await createOpportunityAutoFetcher({ useShared: true }).run();
     console.log(JSON.stringify(report));
-    if (["failed", "already_running"].includes(report.status)) process.exitCode = 1;
+    if (["failed", "already_running"].includes(report.status) || report.error === "AUTO_FETCH_FAILED") process.exitCode = 1;
   } finally {
     if (!preview) await mongoose.disconnect();
   }
