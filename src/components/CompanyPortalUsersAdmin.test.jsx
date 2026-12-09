@@ -3,10 +3,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import axios from "axios";
 import CompanyPortalUsersAdmin from "./CompanyPortalUsersAdmin";
 
-jest.mock("axios", () => ({ __esModule: true, default: { get: jest.fn(), post: jest.fn(), patch: jest.fn() } }));
+jest.mock("axios", () => ({ __esModule: true, default: { get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() } }));
 
-const listResponse = (users = []) => ({
+const listResponse = (users = [], signupLinks = []) => ({
   data: {
+    signupLinks,
     company: { id: "c1", name: "ركيز" },
     programs: [{ id: "p1", title: "تدريب المحاسبة" }, { id: "p2", title: "تدريب التقنية" }],
     users,
@@ -39,7 +40,7 @@ test("creates an account and reports the invitation email", async () => {
   axios.get.mockResolvedValue(listResponse([]));
   axios.post.mockResolvedValue({ data: { user: { id: "u9" }, emailStatus: "sent" } });
   render(<CompanyPortalUsersAdmin password="admin-secret" campaignId="p1" />);
-  fireEvent.click(await screen.findByRole("button", { name: "إنشاء حساب مسؤول" }));
+  fireEvent.click(await screen.findByRole("button", { name: "إنشاء الحساب بنفسي" }));
   fireEvent.change(screen.getByPlaceholderText("اسم المسؤول"), { target: { value: "نورة" } });
   fireEvent.change(screen.getByPlaceholderText("username"), { target: { value: "Noura" } });
   fireEvent.change(screen.getByPlaceholderText("email@company.com"), { target: { value: "noura@rakeez.sa" } });
@@ -50,4 +51,29 @@ test("creates an account and reports the invitation email", async () => {
     { headers: { "x-admin-password": "admin-secret" } }
   ));
   expect(await screen.findByText(/تم إنشاء حساب noura/)).toHaveTextContent("تم إرسال البريد.");
+});
+
+test("creates a signup link for the responsible, copies it and lists it until it is used", async () => {
+  const url = `https://darbak.space/company-portal/register#token=${"t".repeat(43)}`;
+  const writeText = jest.fn().mockResolvedValue();
+  Object.assign(navigator, { clipboard: { writeText } });
+  axios.get.mockResolvedValueOnce(listResponse([]));
+  axios.get.mockResolvedValue(listResponse([], [
+    { id: "l1", role: "PROGRAM_MANAGER", campaignIds: ["p1"], expiresAt: "2026-12-17T10:00:00Z" },
+  ]));
+  axios.post.mockResolvedValue({ data: { url, link: { id: "l1", role: "PROGRAM_MANAGER", campaignIds: ["p1"] } } });
+  render(<CompanyPortalUsersAdmin password="admin-secret" campaignId="p1" />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "رابط تسجيل للمسؤول" }));
+  expect(screen.queryByPlaceholderText("username")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "إنشاء رابط التسجيل ونسخه" }));
+  await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+    expect.stringContaining("/api/admin/company-portal-signup-links"),
+    { campaignId: "p1", role: "PROGRAM_MANAGER", campaignIds: ["p1"] },
+    { headers: { "x-admin-password": "admin-secret" } }
+  ));
+  expect(await screen.findByLabelText("رابط التسجيل")).toHaveValue(url);
+  expect(writeText).toHaveBeenCalledWith(url);
+  expect(await screen.findByText("روابط تسجيل لم تُستخدم بعد")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "إلغاء الرابط" })).toBeInTheDocument();
 });

@@ -161,6 +161,11 @@
 .cp-form { display: grid; gap: 14px; margin-top: 10px; }
 .cp-form label { display: grid; gap: 7px; color: var(--app-text); font-size: 14px; font-weight: 700; }
 .cp-form .cp-button { width: 100%; }
+.cp-hint { color: var(--app-muted); font-size: 12px; font-weight: 500; }
+.cp-center { text-align: center; }
+.cp-register-scope { padding: 12px 14px; border-radius: 12px; background: var(--app-brand-soft); border: 1px solid var(--app-brand-border); }
+.cp-register-scope .cp-muted { color: var(--app-text-soft); }
+.cp-register-scope ul { margin: 6px 0 0; padding-inline-start: 18px; color: var(--app-text); font-size: 14px; font-weight: 700; line-height: 1.8; }
 .cp-auth-foot { margin: 0; color: var(--app-muted); font-size: 12.5px; text-align: center; }
 
 /* ---------- Portal shell ---------- */

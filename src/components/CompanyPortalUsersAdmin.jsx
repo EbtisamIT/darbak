@@ -53,12 +53,24 @@ const formatDate = (value) => {
 
 const emptyForm = (campaignId) => ({ name: "", username: "", email: "", role: "PROGRAM_MANAGER", campaignIds: campaignId ? [campaignId] : [] });
 
+const copyText = async (text) => {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const CompanyPortalUsersAdmin = ({ password, campaignId }) => {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState("");
-  const [formOpen, setFormOpen] = useState(false);
+  // "" | "link" (the responsible signs up) | "account" (admin fills it in).
+  const [formMode, setFormMode] = useState("");
+  const [createdLink, setCreatedLink] = useState(null);
+  const [copied, setCopied] = useState(false);
   const [form, setForm] = useState(() => emptyForm(campaignId));
   const headers = { "x-admin-password": password };
 
@@ -104,12 +116,73 @@ const CompanyPortalUsersAdmin = ({ password, campaignId }) => {
     );
     if (response) {
       setForm(emptyForm(campaignId));
-      setFormOpen(false);
+      setFormMode("");
     }
+  };
+
+  const createSignupLink = async (event) => {
+    event.preventDefault();
+    setCopied(false);
+    const response = await run(
+      "link",
+      () => axios.post(`${API_BASE_URL}/api/admin/company-portal-signup-links`, {
+        campaignId,
+        role: form.role,
+        campaignIds: form.campaignIds,
+      }, { headers }),
+      "تم إنشاء رابط التسجيل. انسخه وأرسله للمسؤول."
+    );
+    if (response?.url) {
+      setCreatedLink(response);
+      setFormMode("");
+      setCopied(await copyText(response.url));
+    }
+  };
+
+  const toggleMode = (mode) => {
+    setFormMode((current) => (current === mode ? "" : mode));
+    setCreatedLink(null);
+    setMessage("");
+    setError("");
   };
 
   const programTitle = (id) => data?.programs?.find((item) => item.id === id)?.title || "برنامج";
   const users = data?.users || [];
+  const signupLinks = data?.signupLinks || [];
+  const scopeText = (item) => (item.role === "COMPANY_ADMIN"
+    ? "كل برامج الجهة"
+    : (item.campaignIds || []).map(programTitle).join("، "));
+
+  const roleAndPrograms = (
+    <>
+      <select style={inputStyle} value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })} aria-label="صلاحية الحساب">
+        <option value="PROGRAM_MANAGER">{roleLabels.PROGRAM_MANAGER}</option>
+        <option value="COMPANY_ADMIN">{roleLabels.COMPANY_ADMIN}</option>
+      </select>
+      {form.role === "PROGRAM_MANAGER" && (
+        <fieldset style={{ gridColumn: "1 / -1", border: `1px solid ${colors.border}`, borderRadius: 9, padding: "8px 12px", margin: 0 }}>
+          <legend style={{ color: colors.muted, fontSize: 12.5, padding: "0 4px" }}>البرامج المسموح بها</legend>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 16px" }}>
+            {(data?.programs || []).map((program) => (
+              <label key={program.id} style={{ display: "flex", alignItems: "center", gap: 6, color: colors.textSoft, fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={form.campaignIds.includes(program.id)}
+                  onChange={(event) => setForm({
+                    ...form,
+                    campaignIds: event.target.checked
+                      ? [...form.campaignIds, program.id]
+                      : form.campaignIds.filter((id) => id !== program.id),
+                  })}
+                />
+                {program.title}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+    </>
+  );
 
   return (
     <section
@@ -119,57 +192,88 @@ const CompanyPortalUsersAdmin = ({ password, campaignId }) => {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <div>
           <h4 style={{ margin: 0, color: colors.brandStrong, fontSize: 15 }}>مسؤولو الجهة{data?.company?.name ? ` · ${data.company.name}` : ""}</h4>
-          <small style={{ color: colors.muted }}>يدخلون من darbak.space/company-portal/login باسم مستخدم وكلمة مرور يعيّنونها بأنفسهم.</small>
+          <small style={{ color: colors.muted }}>أرسل للمسؤول رابط تسجيل، فينشئ حسابه بنفسه ثم يدخل من darbak.space/company-portal/login.</small>
         </div>
-        <button type="button" style={buttonStyle(formOpen ? "ghost" : "primary")} onClick={() => setFormOpen((value) => !value)}>
-          {formOpen ? "إلغاء" : "إنشاء حساب مسؤول"}
-        </button>
+        <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
+          <button type="button" style={buttonStyle(formMode === "link" ? "ghost" : "primary")} onClick={() => toggleMode("link")}>
+            {formMode === "link" ? "إلغاء" : "رابط تسجيل للمسؤول"}
+          </button>
+          <button type="button" style={buttonStyle()} onClick={() => toggleMode("account")}>
+            {formMode === "account" ? "إلغاء" : "إنشاء الحساب بنفسي"}
+          </button>
+        </div>
       </div>
 
       {message && <p style={{ margin: 0, color: colors.brand, fontSize: 13, lineHeight: 1.7 }}>{message}</p>}
       {error && <p style={{ margin: 0, color: "#fecaca", fontSize: 13, lineHeight: 1.7 }}>{error}</p>}
 
-      {formOpen && (
+      {createdLink && (
+        <div style={{ display: "grid", gap: 8, padding: 11, borderRadius: 10, border: `1px solid ${colors.inputBorder}`, background: "rgba(102,208,195,0.06)" }}>
+          <strong style={{ color: colors.text, fontSize: 13.5 }}>رابط التسجيل {copied ? "(تم نسخه)" : ""}</strong>
+          <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
+            <input readOnly value={createdLink.url} onFocus={(event) => event.target.select()} style={{ ...inputStyle, direction: "ltr", flex: "1 1 260px", width: "auto" }} aria-label="رابط التسجيل" />
+            <button type="button" style={buttonStyle("primary")} onClick={async () => setCopied(await copyText(createdLink.url))}>
+              {copied ? "تم النسخ" : "نسخ الرابط"}
+            </button>
+          </div>
+          <small style={{ color: colors.muted, lineHeight: 1.7 }}>
+            صالح لمدة 7 أيام ولشخص واحد ({scopeText(createdLink.link)}). لن يظهر الرابط مرة ثانية بعد إغلاق هذه الصفحة، ويمكنك إنشاء رابط جديد في أي وقت.
+          </small>
+        </div>
+      )}
+
+      {formMode === "link" && (
+        <form onSubmit={createSignupLink} style={{ display: "grid", gap: 9, gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+          <small style={{ gridColumn: "1 / -1", color: colors.textSoft, lineHeight: 1.7 }}>
+            المسؤول يختار اسمه واسم المستخدم وكلمة المرور بنفسه. أنت تحدد هنا البرامج التي سيراها فقط.
+          </small>
+          {roleAndPrograms}
+          <button type="submit" disabled={busy === "link"} style={{ ...buttonStyle("primary"), gridColumn: "1 / -1", padding: "10px 12px" }}>
+            {busy === "link" ? "جارٍ الإنشاء..." : "إنشاء رابط التسجيل ونسخه"}
+          </button>
+        </form>
+      )}
+
+      {formMode === "account" && (
         <form onSubmit={createAccount} style={{ display: "grid", gap: 9, gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
           <input style={inputStyle} placeholder="اسم المسؤول" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required />
           <input style={{ ...inputStyle, direction: "ltr" }} placeholder="username" value={form.username} onChange={(event) => setForm({ ...form, username: event.target.value.toLowerCase() })} autoCapitalize="none" required />
           <input style={{ ...inputStyle, direction: "ltr" }} type="email" placeholder="email@company.com" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required />
-          <select style={inputStyle} value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>
-            <option value="PROGRAM_MANAGER">{roleLabels.PROGRAM_MANAGER}</option>
-            <option value="COMPANY_ADMIN">{roleLabels.COMPANY_ADMIN}</option>
-          </select>
-          {form.role === "PROGRAM_MANAGER" && (
-            <fieldset style={{ gridColumn: "1 / -1", border: `1px solid ${colors.border}`, borderRadius: 9, padding: "8px 12px", margin: 0 }}>
-              <legend style={{ color: colors.muted, fontSize: 12.5, padding: "0 4px" }}>البرامج المسموح بها</legend>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 16px" }}>
-                {(data?.programs || []).map((program) => (
-                  <label key={program.id} style={{ display: "flex", alignItems: "center", gap: 6, color: colors.textSoft, fontSize: 13 }}>
-                    <input
-                      type="checkbox"
-                      checked={form.campaignIds.includes(program.id)}
-                      onChange={(event) => setForm({
-                        ...form,
-                        campaignIds: event.target.checked
-                          ? [...form.campaignIds, program.id]
-                          : form.campaignIds.filter((id) => id !== program.id),
-                      })}
-                    />
-                    {program.title}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          )}
+          {roleAndPrograms}
           <button type="submit" disabled={busy === "create"} style={{ ...buttonStyle("primary"), gridColumn: "1 / -1", padding: "10px 12px" }}>
             {busy === "create" ? "جارٍ الإنشاء..." : "إنشاء الحساب وإرسال دعوة تعيين كلمة المرور"}
           </button>
         </form>
       )}
 
+      {signupLinks.length > 0 && (
+        <div style={{ display: "grid", gap: 6 }}>
+          <small style={{ color: colors.muted, fontWeight: 800 }}>روابط تسجيل لم تُستخدم بعد</small>
+          {signupLinks.map((link) => (
+            <div key={link.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "8px 11px", borderRadius: 10, border: `1px dashed ${colors.inputBorder}` }}>
+              <small style={{ color: colors.textSoft }}>
+                {scopeText(link)} · ينتهي {formatDate(link.expiresAt)}
+              </small>
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                style={buttonStyle("danger")}
+                onClick={() => {
+                  if (!window.confirm("إلغاء رابط التسجيل؟ لن يتمكن أحد من استخدامه بعد ذلك.")) return;
+                  run(`revoke-${link.id}`, () => axios.delete(`${API_BASE_URL}/api/admin/company-portal-signup-links/${link.id}`, { headers }), "تم إلغاء الرابط.");
+                }}
+              >
+                إلغاء الرابط
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
       {!data && !error ? (
         <small style={{ color: colors.muted }}>جارٍ التحميل...</small>
       ) : users.length === 0 ? (
-        <small style={{ color: colors.muted }}>لا يوجد مسؤولون لهذه الجهة بعد. ستبقى الروابط القديمة تعمل مؤقتًا.</small>
+        <small style={{ color: colors.muted }}>لا يوجد مسؤولون لهذه الجهة بعد. أنشئ رابط تسجيل وأرسله للمسؤول.</small>
       ) : (
         <div style={{ display: "grid", gap: 8 }}>
           {users.map((user) => (
