@@ -5,21 +5,32 @@ const { extractOpportunityDraft, fetchPage, htmlToText, parseUrl } = require("./
 const { classifyPage } = require("./opportunityLinkCheck");
 
 // Daily automatic sourcing: search the open web for cooperative-training
-// adverts from the past week, read each page with the quick-add extraction,
+// adverts from the past month, read each page with the quick-add extraction,
 // and add what Darbak does not have yet.
 // - new organisation + official application link + clear conditions → published
 // - anything less certain → saved as a draft for a one-click admin decision
 // - organisation already listed, expired deadline, closed page → skipped
 
 const RUN_EVERY_MS = 20 * 3600000;
-const LEASE_MS = 25 * 60000;
-const MAX_PAGES = 30;
-const MAX_CREATED = 10;
+const LEASE_MS = 45 * 60000;
+const MAX_PAGES = 60;
+const MAX_CREATED = 20;
+// Large employers first: when a run finds more pages than it can read, the
+// earlier queries win.
 const QUERIES = [
-  '"تدريب تعاوني" تقديم', '"التدريب التعاوني" فتح باب التقديم', '"برنامج التدريب التعاوني" 2027', 'فرصة "تدريب تعاوني" الرياض',
-  'فرصة "تدريب تعاوني" جدة', '"تدريب تعاوني" الدمام OR الخبر', '"تدريب تعاوني" طلاب الجامعات إعلان',
+  '"تدريب تعاوني" أرامكو OR سابك OR معادن OR "السعودية للكهرباء"', '"تدريب تعاوني" stc OR موبايلي OR زين OR سدايا OR "علم"',
+  '"تدريب تعاوني" "البنك الأهلي" OR الراجحي OR "بنك الرياض" OR الإنماء OR "البنك المركزي"', '"تدريب تعاوني" نيوم OR "صندوق الاستثمارات" OR القدية OR روشن OR "البحر الأحمر"',
+  '"تدريب تعاوني" وزارة OR هيئة فتح باب التقديم', '"تدريب تعاوني" "الخطوط السعودية" OR "طيران الرياض" OR سار OR "المياه الوطنية" OR أكوا',
+  '"تدريب تعاوني" تقديم', '"التدريب التعاوني" فتح باب التقديم', '"برنامج التدريب التعاوني" 2027', '"تعلن" "التدريب التعاوني" لطلاب وطالبات الجامعات',
+  'فرصة "تدريب تعاوني" الرياض', 'فرصة "تدريب تعاوني" جدة', '"تدريب تعاوني" الدمام OR الخبر OR الجبيل OR الظهران', '"تدريب تعاوني" مكة OR المدينة OR القصيم OR أبها OR تبوك',
+  '"تدريب تعاوني" طلاب الجامعات إعلان', '"تدريب تعاوني" هندسة OR حاسب OR "تقنية المعلومات"', '"تدريب تعاوني" محاسبة OR مالية OR "موارد بشرية" OR تسويق OR قانون',
+  '"تدريب تعاوني" بمكافأة', '"تدريب تعاوني" عن بعد',
   '"COOP training" Saudi Arabia apply', '"co-op trainee" Saudi', '"cooperative training program" Saudi 2027', "coop trainee Riyadh", "coop program Jeddah students",
+  '"co-op program" Saudi engineering OR finance OR IT students',
 ];
+// The past month, not the past week: pages already read are never read again,
+// so the wider window only adds adverts that search engines indexed late.
+const FRESHNESS = "pm";
 const NOT_ADVERT_HOSTS = /(?:^|\.)(?:linkedin\.com|x\.com|twitter\.com|t\.me|telegram\.me|facebook\.com|instagram\.com|tiktok\.com|youtube\.com|snapchat\.com|wikipedia\.org|darbak\.space)$/i;
 const NOT_APPLY_HOSTS = /(?:^|\.)(?:x\.com|twitter\.com|t\.me|telegram\.me|facebook\.com|instagram\.com|tiktok\.com|youtube\.com|snapchat\.com|whatsapp\.com|wa\.me|pinterest\.com|google\.com|apple\.com|wikipedia\.org)$/i;
 const HINT = /co-?op|cooperative training|تدريب تعاوني|التدريب التعاوني/i;
@@ -162,7 +173,7 @@ function createOpportunityAutoFetcher({ sanitize, onChange = () => {}, search, f
       const byUrl = new Map();
       for (const query of QUERIES) {
         try {
-          for (const row of await search(query, { limit: 20, freshness: "pw" })) {
+          for (const row of await search(query, { limit: 20, freshness: FRESHNESS })) {
             if (!byUrl.has(row.url) && !NOT_ADVERT_HOSTS.test(row.domain || "") && HINT.test(`${row.title} ${row.description}`)) byUrl.set(row.url, row);
           }
           summary.searched++;

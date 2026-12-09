@@ -3,8 +3,8 @@
 `services/opportunityAutoFetch.js` finds cooperative-training adverts without
 admin input. Once every 20 hours it:
 
-1. runs 12 web searches (Brave, past week, `BRAVE_SEARCH_API_KEY`);
-2. reads up to 30 result pages it has not read before
+1. runs 25 web searches, large employers first (Brave, past month, `BRAVE_SEARCH_API_KEY`);
+2. reads up to 60 result pages it has not read before
    (`opportunityautofetchseen`, forgotten after 45 days);
 3. extracts each page with the quick-add extraction, giving the model the
    page's outbound links so it can pick the organisation's own application link;
