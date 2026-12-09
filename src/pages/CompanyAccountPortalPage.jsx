@@ -12,6 +12,11 @@ import {
 } from "../utils/companyPortalSession";
 import "./companyPortal.css";
 
+// Shown when a preview link made for Darbak's team is opened by anyone else,
+// usually a company responsible the link was forwarded to.
+const COMPANY_VISITOR_MESSAGE =
+  "هذا الرابط مخصص لفريق دربك للمعاينة. إذا كنت مسؤول الجهة فادخل بحسابك من صفحة دخول الجهات، وإذا ما عندك حساب اطلب رابط التسجيل من فريق دربك.";
+
 // Same path as App.js ADMIN_REVIEW_PATH.
 const ADMIN_REVIEW_PATH = "/darbak-owner-review-2026";
 
@@ -351,7 +356,7 @@ const CompanyAccountPortalPage = ({ theme, setTheme }) => {
     if (session && session.campaignId === adminCampaignId) return;
     const adminPassword = getAdminPassword();
     if (!adminPassword) {
-      setBootError("هذه الصفحة تفتح من لوحة إدارة دربك فقط. سجّل الدخول للإدارة ثم اضغط «فتح بوابة المتقدمين».");
+      setBootError(COMPANY_VISITOR_MESSAGE);
       return;
     }
     let cancelled = false;
@@ -543,10 +548,14 @@ const CompanyAccountPortalPage = ({ theme, setTheme }) => {
     return (
       <main className="cp-portal" dir="rtl">
         <section className="cp-empty-state">
-          <h1>تعذر فتح البوابة</h1>
+          <h1>{bootError === COMPANY_VISITOR_MESSAGE ? "ادخل بحسابك في بوابة الجهات" : "تعذر فتح البوابة"}</h1>
           <p>{bootError}</p>
-          <Link className="cp-button" to={isAdminRoute ? ADMIN_REVIEW_PATH : "/company-portal/login"}>
-            {isAdminRoute ? "لوحة الإدارة" : "صفحة الدخول"}
+          {/* Someone without this tab's admin password must never be pointed at the admin page. */}
+          <Link
+            className="cp-button"
+            to={isAdminRoute && getAdminPassword() ? ADMIN_REVIEW_PATH : "/company-portal/login"}
+          >
+            {isAdminRoute && getAdminPassword() ? "لوحة الإدارة" : "صفحة دخول الجهات"}
           </Link>
         </section>
       </main>

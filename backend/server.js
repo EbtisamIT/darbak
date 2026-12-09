@@ -18528,6 +18528,7 @@ require("./services/companyPortalAccountRoutes").mountCompanyPortalAccountRoutes
     CompanyPortalUser: require("./models/CompanyPortalUser"),
     CompanyPortalSession: require("./models/CompanyPortalSession"),
     CompanyPortalAuditLog: require("./models/CompanyPortalAuditLog"),
+    CompanyPortalSignupLink: require("./models/CompanyPortalSignupLink"),
     Company,
     CompanyApplicationCampaign,
   },

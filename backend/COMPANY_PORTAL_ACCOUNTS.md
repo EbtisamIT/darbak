@@ -21,7 +21,15 @@ anonymous review links over time.
 
 ## Flows
 
-- Admin creates the account from Admin → برامج التقديم → مسؤولو الجهة.
+- Self sign-up (the default): in Admin → برامج التقديم → مسؤولو الجهة, press
+  "رابط تسجيل للمسؤول", choose the role and programs, and send the copied link
+  (`/company-portal/register#token=…`). It works once, for 7 days. The
+  responsible picks their own name, username, email and password, is signed in
+  straight away and gets a confirmation email. Only the token's hash is stored
+  (`company_portal_signup_links`); unused links are listed in the panel and can
+  be cancelled. The admin still disables, re-enables or resets accounts there.
+  Programs archived after the link was made are dropped at sign-up.
+- Alternative: the admin creates the account (“إنشاء الحساب بنفسي”).
   The person gets an invitation email with a one-time link
   (`/company-portal/set-password#token=…`, 72 h). No password is ever emailed
   or visible to Darbak staff.

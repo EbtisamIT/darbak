@@ -31,6 +31,7 @@ const createMongoCompanyPortalRepository = ({
   CompanyPortalUser,
   CompanyPortalSession,
   CompanyPortalAuditLog,
+  CompanyPortalSignupLink,
   Company,
   CompanyApplicationCampaign,
 }) => ({
@@ -75,6 +76,31 @@ const createMongoCompanyPortalRepository = ({
   revokeUserSessions: (userId, at) =>
     CompanyPortalSession.updateMany({ userId, revokedAt: null }, { $set: { revokedAt: at } }),
   audit: (entry) => CompanyPortalAuditLog.create(entry),
+  insertSignupLink: async (doc) => (await CompanyPortalSignupLink.create(doc)).toObject(),
+  findSignupLinkByHash: (tokenHash) => CompanyPortalSignupLink.findOne({ tokenHash }).lean(),
+  listOpenSignupLinks: (companyId, at) =>
+    CompanyPortalSignupLink.find({ companyId, usedAt: null, revokedAt: null, expiresAt: { $gt: at } })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean(),
+  revokeSignupLink: (id, at) =>
+    OBJECT_ID.test(toId(id))
+      ? CompanyPortalSignupLink.findOneAndUpdate(
+        { _id: id, usedAt: null, revokedAt: null },
+        { $set: { revokedAt: at } },
+        { new: true }
+      ).lean()
+      : null,
+  claimSignupLink: ({ id, tokenHash, at }) =>
+    CompanyPortalSignupLink.findOneAndUpdate(
+      { _id: id, tokenHash, usedAt: null, revokedAt: null, expiresAt: { $gt: at } },
+      { $set: { usedAt: at } },
+      { new: true }
+    ).lean(),
+  releaseSignupLink: (id) =>
+    CompanyPortalSignupLink.updateOne({ _id: id, usedByUserId: null }, { $set: { usedAt: null } }),
+  setSignupLinkUser: (id, userId) =>
+    CompanyPortalSignupLink.updateOne({ _id: id }, { $set: { usedByUserId: userId } }),
 });
 
 const createCompanyPortalAccountRouter = ({
@@ -177,6 +203,34 @@ const createCompanyPortalAccountRouter = ({
       res.json({ success: true, username: result.username });
     } catch (error) {
       sendError(res, error, "تعذر حفظ كلمة المرور الآن.");
+    }
+  });
+
+  // Shows who the sign-up link is for. POST keeps the token out of URLs and logs.
+  router.post("/api/company-portal-auth/signup-link", async (req, res) => {
+    noStore(res);
+    try {
+      res.json(await auth.describeSignupLink(req.body?.token));
+    } catch (error) {
+      sendError(res, error, "تعذر التحقق من الرابط الآن.");
+    }
+  });
+
+  router.post("/api/company-portal-auth/register", async (req, res) => {
+    noStore(res);
+    try {
+      const result = await auth.registerWithSignupLink({
+        token: req.body?.token,
+        name: req.body?.name,
+        username: req.body?.username,
+        email: req.body?.email,
+        password: req.body?.password,
+        ip: getClientIp(req),
+        userAgent: req.headers["user-agent"],
+      });
+      res.status(201).json({ token: result.token, expiresAt: result.expiresAt, user: result.user });
+    } catch (error) {
+      sendError(res, error, "تعذر إنشاء الحساب الآن.");
     }
   });
 
@@ -337,13 +391,15 @@ const createCompanyPortalAccountRouter = ({
     try {
       const resolved = await resolveAdminCompany(req);
       if (resolved.error) return res.status(resolved.error[0]).json({ error: resolved.error[1] });
-      const [users, programs] = await Promise.all([
+      const [users, signupLinks, programs] = await Promise.all([
         auth.listUsersForCompany(resolved.company._id),
+        auth.listSignupLinks(resolved.company._id),
         auth.listAccessibleCampaigns({ companyId: toId(resolved.company._id), campaignScope: null }),
       ]);
       res.json({
         company: { id: toId(resolved.company._id), name: resolved.company.nameAr || resolved.company.name },
         users,
+        signupLinks,
         programs: programs.map((item) => ({ id: toId(item._id), title: item.opportunityTitle, status: item.status })),
       });
     } catch (error) {
@@ -367,6 +423,30 @@ const createCompanyPortalAccountRouter = ({
       res.status(201).json(result);
     } catch (error) {
       sendError(res, error, "تعذر إنشاء الحساب.");
+    }
+  });
+
+  router.post("/api/admin/company-portal-signup-links", requireAdmin, async (req, res) => {
+    noStore(res);
+    try {
+      const resolved = await resolveAdminCompany(req);
+      if (resolved.error) return res.status(resolved.error[0]).json({ error: resolved.error[1] });
+      res.status(201).json(await auth.createSignupLink({
+        companyId: resolved.company._id,
+        role: req.body?.role,
+        campaignIds: req.body?.campaignIds,
+      }));
+    } catch (error) {
+      sendError(res, error, "تعذر إنشاء رابط التسجيل.");
+    }
+  });
+
+  router.delete("/api/admin/company-portal-signup-links/:linkId", requireAdmin, async (req, res) => {
+    noStore(res);
+    try {
+      res.json(await auth.revokeSignupLink(req.params.linkId));
+    } catch (error) {
+      sendError(res, error, "تعذر إلغاء الرابط.");
     }
   });
 

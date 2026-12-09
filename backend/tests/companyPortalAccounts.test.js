@@ -11,6 +11,8 @@ const {
   GENERIC_LOGIN_ERROR,
   FORGOT_PASSWORD_MESSAGE,
   RESET_TOKEN_TTL_MS,
+  SIGNUP_LINK_TTL_MS,
+  INVALID_SIGNUP_LINK_ERROR,
 } = require("../services/companyPortalAuth");
 const { createCompanyPortalAccountRouter } = require("../services/companyPortalAccountRoutes");
 
@@ -19,7 +21,7 @@ const clone = (value) => (value ? JSON.parse(JSON.stringify(value)) : value);
 
 // In-memory stand-in for the Mongo repository.
 const createMemoryRepo = () => {
-  const db = { companies: [], campaigns: [], users: [], sessions: [], audit: [] };
+  const db = { companies: [], campaigns: [], users: [], sessions: [], audit: [], signupLinks: [] };
   const findUser = (id) => db.users.find((user) => user._id === String(id));
   const applyUpdate = (doc, update = {}) => {
     Object.assign(doc, update.$set || {});
@@ -78,6 +80,34 @@ const createMemoryRepo = () => {
         .forEach((item) => { item.revokedAt = at.toISOString(); });
     },
     audit: async (entry) => { db.audit.push(entry); },
+    insertSignupLink: async (doc) => {
+      const link = { ...clone(doc), _id: oid(), companyId: String(doc.companyId), campaignIds: (doc.campaignIds || []).map(String), createdAt: new Date().toISOString() };
+      db.signupLinks.push(link);
+      return clone(link);
+    },
+    findSignupLinkByHash: async (hash) => clone(db.signupLinks.find((item) => item.tokenHash === hash)),
+    listOpenSignupLinks: async (companyId, at) => clone(db.signupLinks.filter((item) =>
+      item.companyId === String(companyId) && !item.usedAt && !item.revokedAt && new Date(item.expiresAt) > at)),
+    revokeSignupLink: async (id, at) => {
+      const link = db.signupLinks.find((item) => item._id === String(id) && !item.usedAt && !item.revokedAt);
+      if (!link) return null;
+      link.revokedAt = at.toISOString();
+      return clone(link);
+    },
+    claimSignupLink: async ({ id, tokenHash, at }) => {
+      const link = db.signupLinks.find((item) => item._id === String(id));
+      if (!link || link.tokenHash !== tokenHash || link.usedAt || link.revokedAt || !(new Date(link.expiresAt) > at)) return null;
+      link.usedAt = at.toISOString();
+      return clone(link);
+    },
+    releaseSignupLink: async (id) => {
+      const link = db.signupLinks.find((item) => item._id === String(id) && !item.usedByUserId);
+      if (link) link.usedAt = null;
+    },
+    setSignupLinkUser: async (id, userId) => {
+      const link = db.signupLinks.find((item) => item._id === String(id));
+      if (link) link.usedByUserId = String(userId);
+    },
   };
 };
 
@@ -457,4 +487,147 @@ test("admin reset link and invitation resend follow account state", async () => 
   const { emailStatus } = await ctx.auth.sendResetLinkByAdmin(user.id);
   assert.strictEqual(emailStatus, "sent");
   assert.match(ctx.emails.at(-1).text, /reset-password#token=/);
+});
+
+const tokenFromUrl = (url) => {
+  const match = /\/company-portal\/register#token=([A-Za-z0-9_-]{43})$/.exec(url);
+  assert.ok(match, "signup url carries the token in the fragment");
+  return match[1];
+};
+
+const registration = (overrides = {}) => ({
+  name: "  ريم   الحربي ",
+  username: "Reem.HR",
+  email: " Reem@Rakeez.SA",
+  password: "Rakeez-team-2026",
+  ip: "10.0.0.9",
+  ...overrides,
+});
+
+test("a company responsible creates their own account from a one-time signup link", async () => {
+  const ctx = setup();
+  const { url, link } = await ctx.auth.createSignupLink({
+    companyId: ctx.companyA._id,
+    role: "PROGRAM_MANAGER",
+    campaignIds: [ctx.campaignA1._id],
+  });
+  const token = tokenFromUrl(url);
+  assert.ok(!JSON.stringify(ctx.repo.db.signupLinks).includes(token), "only the hash is stored");
+  assert.strictEqual((await ctx.auth.listSignupLinks(ctx.companyA._id)).length, 1);
+  assert.strictEqual(link.role, "PROGRAM_MANAGER");
+
+  const info = await ctx.auth.describeSignupLink(token);
+  assert.strictEqual(info.companyName, "ركيز");
+  assert.deepStrictEqual(info.programTitles, ["تدريب المحاسبة"]);
+
+  const result = await ctx.auth.registerWithSignupLink({ token, ...registration() });
+  assert.strictEqual(result.user.username, "reem.hr");
+  assert.strictEqual(result.user.email, "reem@rakeez.sa");
+  assert.strictEqual(result.user.name, "ريم الحربي");
+  assert.strictEqual(result.user.status, "active");
+  assert.ok(!JSON.stringify(result.user).includes("Rakeez-team-2026"));
+
+  // Signed in straight away, scoped to the link's program only.
+  const context = await ctx.auth.authenticate(result.token);
+  assert.ok(context);
+  assert.deepStrictEqual(context.campaignScope, [ctx.campaignA1._id]);
+  assert.strictEqual(context.companyId, ctx.companyA._id);
+
+  // The account can sign in later with the password it chose.
+  const login = await ctx.auth.login({ username: "reem.hr", password: "Rakeez-team-2026", ip: "10.0.0.9" });
+  assert.ok(login.token);
+
+  // Welcome email, never the password.
+  const welcome = ctx.emails.at(-1);
+  assert.strictEqual(welcome.recipient, "reem@rakeez.sa");
+  assert.ok(!welcome.text.includes("Rakeez-team-2026"));
+  assert.ok(welcome.text.includes("reem.hr"));
+
+  // The link works once.
+  await assert.rejects(
+    ctx.auth.registerWithSignupLink({ token, ...registration({ username: "someone.else" }) }),
+    { message: INVALID_SIGNUP_LINK_ERROR }
+  );
+  await assert.rejects(ctx.auth.describeSignupLink(token), { status: 400 });
+  assert.strictEqual((await ctx.auth.listSignupLinks(ctx.companyA._id)).length, 0);
+  assert.ok(ctx.repo.db.audit.some((entry) => entry.action === "account_self_registered"));
+});
+
+test("signup links reject bad input without being used up, and expire or can be revoked", async () => {
+  const ctx = setup();
+  await createActiveUser(ctx);
+  const { url } = await ctx.auth.createSignupLink({ companyId: ctx.companyA._id, role: "COMPANY_ADMIN" });
+  const token = tokenFromUrl(url);
+
+  await assert.rejects(ctx.auth.registerWithSignupLink({ token, ...registration({ password: "short1" }) }), { status: 400 });
+  await assert.rejects(
+    ctx.auth.registerWithSignupLink({ token, ...registration({ username: "noura.rakeez" }) }),
+    { status: 409, code: "username_taken" }
+  );
+  await assert.rejects(ctx.auth.registerWithSignupLink({ token, ...registration({ email: "not-an-email" }) }), { status: 400 });
+  await assert.rejects(ctx.auth.registerWithSignupLink({ token: "x".repeat(43), ...registration() }), { status: 400 });
+
+  // Still usable after the rejected attempts; COMPANY_ADMIN sees every program.
+  const result = await ctx.auth.registerWithSignupLink({ token, ...registration() });
+  const context = await ctx.auth.authenticate(result.token);
+  assert.strictEqual(context.campaignScope, null);
+
+  // Expired link.
+  const expired = tokenFromUrl((await ctx.auth.createSignupLink({ companyId: ctx.companyA._id, role: "COMPANY_ADMIN" })).url);
+  ctx.advance(SIGNUP_LINK_TTL_MS + 1000);
+  await assert.rejects(ctx.auth.registerWithSignupLink({ token: expired, ...registration({ username: "late.user" }) }), { message: INVALID_SIGNUP_LINK_ERROR });
+
+  // Revoked link.
+  const fresh = await ctx.auth.createSignupLink({ companyId: ctx.companyA._id, role: "PROGRAM_MANAGER", campaignIds: [ctx.campaignA2._id] });
+  await ctx.auth.revokeSignupLink(fresh.link.id);
+  await assert.rejects(ctx.auth.registerWithSignupLink({ token: tokenFromUrl(fresh.url), ...registration({ username: "revoked.user" }) }), { status: 400 });
+
+  // A program manager link needs a program of that company.
+  await assert.rejects(
+    ctx.auth.createSignupLink({ companyId: ctx.companyA._id, role: "PROGRAM_MANAGER", campaignIds: [ctx.campaignB1._id] }),
+    { status: 400 }
+  );
+});
+
+test("signup link HTTP routes: admin only to create, public register signs the user in", async () => {
+  const ctx = setup();
+  const { server, call } = await startServer(ctx);
+  try {
+    const denied = await call("POST", "/api/admin/company-portal-signup-links", { body: { campaignId: ctx.campaignA1._id } });
+    assert.strictEqual(denied.status, 401);
+
+    const created = await call("POST", "/api/admin/company-portal-signup-links", {
+      admin: ADMIN_PASSWORD,
+      body: { campaignId: ctx.campaignA1._id, role: "PROGRAM_MANAGER", campaignIds: [ctx.campaignA1._id] },
+    });
+    assert.strictEqual(created.status, 201);
+    const token = tokenFromUrl(created.json.url);
+
+    const listed = await call("GET", `/api/admin/company-portal-users?campaignId=${ctx.campaignA1._id}`, { admin: ADMIN_PASSWORD });
+    assert.strictEqual(listed.json.signupLinks.length, 1);
+    assert.ok(!listed.text.includes(token));
+
+    const info = await call("POST", "/api/company-portal-auth/signup-link", { body: { token } });
+    assert.strictEqual(info.status, 200);
+    assert.strictEqual(info.json.companyName, "ركيز");
+
+    const registered = await call("POST", "/api/company-portal-auth/register", {
+      body: { token, name: "ريم", username: "reem.hr", email: "reem@rakeez.sa", password: "Rakeez-team-2026" },
+    });
+    assert.strictEqual(registered.status, 201);
+    assert.ok(!registered.text.includes("Rakeez-team-2026"));
+    const me = await call("GET", "/api/company-portal-account/me", { token: registered.json.token });
+    assert.strictEqual(me.status, 200);
+    assert.deepStrictEqual(me.json.programs.map((item) => item.id), [ctx.campaignA1._id]);
+
+    const again = await call("POST", "/api/company-portal-auth/register", {
+      body: { token, name: "x", username: "other.user", email: "o@rakeez.sa", password: "Rakeez-team-2026" },
+    });
+    assert.strictEqual(again.status, 400);
+
+    const revokeDenied = await call("DELETE", `/api/admin/company-portal-signup-links/${created.json.link.id}`);
+    assert.strictEqual(revokeDenied.status, 401);
+  } finally {
+    server.close();
+  }
 });

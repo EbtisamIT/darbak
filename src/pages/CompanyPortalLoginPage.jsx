@@ -132,6 +132,7 @@ const CompanyPortalLoginPage = ({ theme, setTheme }) => {
           >
             نسيت كلمة المرور؟
           </button>
+          <p className="cp-muted cp-center">ما عندك حساب؟ اطلب رابط التسجيل من فريق دربك.</p>
         </form>
       ) : (
         <form className="cp-form" onSubmit={forgot} noValidate>

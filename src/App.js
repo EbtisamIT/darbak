@@ -55,6 +55,7 @@ const CompanyPortalPage = lazy(() => import("./pages/CompanyPortalPage"));
 const CompanyProgramOverviewPage = lazy(() => import("./pages/CompanyProgramOverviewPage"));
 const CompanyPortalLoginPage = lazy(() => import("./pages/CompanyPortalLoginPage"));
 const CompanyPortalPasswordPage = lazy(() => import("./pages/CompanyPortalPasswordPage"));
+const CompanyPortalRegisterPage = lazy(() => import("./pages/CompanyPortalRegisterPage"));
 const CompanyAccountPortalPage = lazy(() => import("./pages/CompanyAccountPortalPage"));
 const CompaniesPage = lazy(() => import("./pages/CompaniesPage"));
 const CompanyProfilePage = lazy(() => import("./pages/CompanyProfilePage"));
@@ -1428,6 +1429,7 @@ function AppLayout({ theme, setTheme }) {
                 element={<CompanyApplicationsSharePage />}
               />
               <Route path="/company-portal/login" element={<CompanyPortalLoginPage theme={theme} setTheme={setTheme} />} />
+              <Route path="/company-portal/register" element={<CompanyPortalRegisterPage theme={theme} setTheme={setTheme} />} />
               <Route path="/company-portal/set-password" element={<CompanyPortalPasswordPage kind="setup" theme={theme} setTheme={setTheme} />} />
               <Route path="/company-portal/reset-password" element={<CompanyPortalPasswordPage kind="reset" theme={theme} setTheme={setTheme} />} />
               <Route path="/company-portal/admin-view/:campaignId" element={<CompanyAccountPortalPage theme={theme} setTheme={setTheme} />} />

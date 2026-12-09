@@ -138,7 +138,9 @@ test("status cards filter the table, the reset button clears filters and the sta
 test("admin view without the admin password in this tab does not open anything", async () => {
   mockParams = { campaignId: "p1" };
   render(<CompanyAccountPortalPage theme="dark" setTheme={jest.fn()} />);
-  expect(await screen.findByText(/تفتح من لوحة إدارة دربك فقط/)).toBeInTheDocument();
+  expect(await screen.findByText(/هذا الرابط مخصص لفريق دربك للمعاينة/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "صفحة دخول الجهات" })).toHaveAttribute("href", "/company-portal/login");
+  expect(screen.queryByText("لوحة الإدارة")).not.toBeInTheDocument();
   expect(axios.post).not.toHaveBeenCalled();
   expect(axios.get).not.toHaveBeenCalled();
 });

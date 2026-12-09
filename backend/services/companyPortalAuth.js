@@ -12,6 +12,7 @@ const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
 const COMPANY_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const COMPANY_SESSION_IDLE_MS = 2 * 60 * 60 * 1000;
 const ADMIN_VIEW_TTL_MS = 30 * 60 * 1000;
+const SIGNUP_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const FAILED_LOGIN_ALERT_THRESHOLD = 5;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const USERNAME_PATTERN = /^[a-z0-9][a-z0-9._-]{2,39}$/;
@@ -20,6 +21,8 @@ const ROLES = ["COMPANY_ADMIN", "PROGRAM_MANAGER"];
 const GENERIC_LOGIN_ERROR = "اسم المستخدم أو كلمة المرور غير صحيحة.";
 const TOO_MANY_ATTEMPTS_ERROR = "محاولات كثيرة. حاول مرة أخرى بعد ١٥ دقيقة.";
 const INVALID_LINK_ERROR = "الرابط غير صالح أو انتهت صلاحيته. اطلب رابطًا جديدًا.";
+const INVALID_SIGNUP_LINK_ERROR =
+  "رابط التسجيل غير صالح أو استُخدم من قبل أو انتهت صلاحيته. اطلب رابطًا جديدًا من فريق دربك.";
 const FORGOT_PASSWORD_MESSAGE =
   "إذا كان البريد مرتبطًا بحساب في بوابة الجهات فسيصلك رابط إعادة التعيين خلال دقائق.";
 
@@ -219,6 +222,30 @@ const buildPasswordChangedEmail = ({ name = "", username = "", companyName = "",
   return { subject: "تم تغيير كلمة مرور بوابة الجهات", ...body };
 };
 
+const buildAccountCreatedEmail = ({ name = "", username = "", companyName = "", loginUrl = "" }) => {
+  const body = emailLayout({
+    title: `تم إنشاء حسابك في بوابة ${companyName || "الجهات"}`,
+    lines: [
+      name ? `مرحبًا ${name}،` : "مرحبًا،",
+      `تم إنشاء حسابك لإدارة طلبات التقديم الخاصة بـ ${companyName || "جهتكم"} في دربك.`,
+      `اسم المستخدم: ${username}`,
+      "احتفظ باسم المستخدم وكلمة المرور، وادخل من الزر أدناه في أي وقت.",
+    ],
+    actionLabel: "الدخول إلى البوابة",
+    actionUrl: loginUrl,
+    footer: "إذا لم تنشئ هذا الحساب فتواصل مع فريق دربك فورًا.",
+  });
+  return { subject: `تم إنشاء حسابك في بوابة الجهات - ${companyName || "دربك"}`, ...body };
+};
+
+const sanitizeSignupLink = (link = {}) => ({
+  id: toId(link._id || link.id),
+  role: link.role || "PROGRAM_MANAGER",
+  campaignIds: (link.campaignIds || []).map(toId),
+  expiresAt: link.expiresAt || null,
+  createdAt: link.createdAt || null,
+});
+
 const createCompanyPortalAuth = ({
   repo,
   sendEmail = async () => ({ emailStatus: "not_configured" }),
@@ -228,6 +255,7 @@ const createCompanyPortalAuth = ({
   loginUserLimiter = createAttemptLimiter({ max: 8, windowMs: 15 * 60 * 1000 }),
   forgotIpLimiter = createAttemptLimiter({ max: 10, windowMs: 60 * 60 * 1000 }),
   forgotEmailLimiter = createAttemptLimiter({ max: 3, windowMs: 60 * 60 * 1000 }),
+  signupIpLimiter = createAttemptLimiter({ max: 20, windowMs: 60 * 60 * 1000 }),
 } = {}) => {
   const base = String(frontendUrl || "").replace(/\/$/, "");
   const audit = (entry) =>
@@ -595,6 +623,137 @@ const createCompanyPortalAuth = ({
     return campaign;
   };
 
+  // ---- Self sign-up through a one-time link from Darbak's admin ----
+  const createSignupLink = async ({ companyId, role, campaignIds } = {}) => {
+    const company = companyId ? await repo.findCompany(companyId) : null;
+    if (!company) throw httpError(404, "الجهة غير موجودة.");
+    const cleanRole = ROLES.includes(role) ? role : "PROGRAM_MANAGER";
+    const ids = await assertCampaignsBelongToCompany(company._id, campaignIds);
+    if (cleanRole === "PROGRAM_MANAGER" && !ids.length) {
+      throw httpError(400, "اختر برنامجًا واحدًا على الأقل لمسؤول البرنامج.");
+    }
+    const token = createToken();
+    const current = now();
+    const link = await repo.insertSignupLink({
+      tokenHash: hashToken(token),
+      companyId: company._id,
+      role: cleanRole,
+      campaignIds: cleanRole === "COMPANY_ADMIN" ? [] : ids,
+      expiresAt: new Date(current.getTime() + SIGNUP_LINK_TTL_MS),
+      usedAt: null,
+      usedByUserId: null,
+      revokedAt: null,
+      createdBy: "admin",
+    });
+    audit({ action: "signup_link_created", actorType: "admin", companyId: toId(company._id), detail: { role: cleanRole, linkId: toId(link._id) } });
+    return {
+      url: `${base}/company-portal/register#token=${token}`,
+      link: sanitizeSignupLink(link),
+    };
+  };
+
+  const listSignupLinks = async (companyId) =>
+    (await repo.listOpenSignupLinks(companyId, now())).map(sanitizeSignupLink);
+
+  const revokeSignupLink = async (linkId) => {
+    const link = await repo.revokeSignupLink(linkId, now());
+    if (!link) throw httpError(404, "الرابط غير موجود أو استُخدم من قبل.");
+    audit({ action: "signup_link_revoked", actorType: "admin", companyId: toId(link.companyId), detail: { linkId: toId(link._id) } });
+    return { success: true };
+  };
+
+  const findOpenSignupLink = async (token = "") => {
+    if (!isWellFormedToken(token)) return null;
+    const link = await repo.findSignupLinkByHash(hashToken(token));
+    if (!link || link.usedAt || link.revokedAt || new Date(link.expiresAt) <= now()) return null;
+    return link;
+  };
+
+  const describeSignupLink = async (token = "") => {
+    const link = await findOpenSignupLink(token);
+    const company = link ? await repo.findCompany(link.companyId) : null;
+    if (!company) throw httpError(400, INVALID_SIGNUP_LINK_ERROR, "invalid_token");
+    const titles = await programTitlesFor({ companyId: link.companyId, role: link.role, campaignIds: link.campaignIds });
+    return {
+      companyName: company.nameAr || company.name || "",
+      companyLogoUrl: company.logoUrl || "",
+      programTitles: titles,
+      role: link.role,
+      expiresAt: link.expiresAt,
+    };
+  };
+
+  const registerWithSignupLink = async ({ token, name, username, email, password, ip = "", userAgent = "" } = {}) => {
+    const ipKey = `ip:${ip || "unknown"}`;
+    if (signupIpLimiter.isLimited(ipKey)) throw httpError(429, TOO_MANY_ATTEMPTS_ERROR, "rate_limited");
+    signupIpLimiter.hit(ipKey);
+    const link = await findOpenSignupLink(token);
+    if (!link) throw httpError(400, INVALID_SIGNUP_LINK_ERROR, "invalid_token");
+
+    const cleanName = String(name || "").trim().replace(/\s+/g, " ").slice(0, 120);
+    const cleanUsername = normalizeUsername(username);
+    const cleanEmail = normalizeEmail(email);
+    if (!cleanName) throw httpError(400, "الاسم مطلوب.");
+    const usernameError = validateUsername(cleanUsername);
+    if (usernameError) throw httpError(400, usernameError);
+    if (!isValidEmail(cleanEmail)) throw httpError(400, "البريد الإلكتروني غير صحيح.");
+    const passwordError = validatePassword(password, { username: cleanUsername, email: cleanEmail });
+    if (passwordError) throw httpError(400, passwordError, "weak_password");
+    if (await repo.findUserByUsername(cleanUsername)) {
+      throw httpError(409, "اسم المستخدم مستخدم مسبقًا. اختر اسمًا آخر.", "username_taken");
+    }
+    // Programs archived since the link was made are dropped, not trusted.
+    const campaigns = await repo.listCompanyCampaigns(link.companyId);
+    const live = new Set(campaigns.map((item) => toId(item._id)));
+    const campaignIds = (link.campaignIds || []).map(toId).filter((id) => live.has(id));
+    if (link.role === "PROGRAM_MANAGER" && !campaignIds.length) {
+      throw httpError(400, INVALID_SIGNUP_LINK_ERROR, "invalid_token");
+    }
+    const passwordHash = await hashPassword(password);
+    const current = now();
+    // Claiming the link is one conditional write, so it creates one account
+    // even if the form is sent twice at the same time.
+    const claimed = await repo.claimSignupLink({ id: link._id, tokenHash: link.tokenHash, at: current });
+    if (!claimed) throw httpError(400, INVALID_SIGNUP_LINK_ERROR, "invalid_token");
+    let user;
+    try {
+      user = await repo.insertUser({
+        companyId: link.companyId,
+        name: cleanName,
+        username: cleanUsername,
+        email: cleanEmail,
+        role: link.role,
+        status: "active",
+        campaignIds,
+        passwordHash,
+        passwordChangedAt: new Date(current.getTime() - 1000),
+        createdBy: "self_signup",
+      });
+    } catch (error) {
+      await repo.releaseSignupLink(link._id);
+      if (error?.code === 11000) throw httpError(409, "اسم المستخدم مستخدم مسبقًا. اختر اسمًا آخر.", "username_taken");
+      throw error;
+    }
+    await repo.setSignupLinkUser(link._id, user._id);
+    audit({ action: "account_self_registered", actorType: "company_user", actorId: toId(user._id), companyId: toId(link.companyId), targetUserId: toId(user._id), ip, detail: { role: link.role, linkId: toId(link._id) } });
+    await repo.updateUser(user._id, { $set: { lastLoginAt: current } });
+    const session = await createSession({
+      kind: "company",
+      userId: user._id,
+      companyId: link.companyId,
+      ttlMs: COMPANY_SESSION_TTL_MS,
+      idleMs: COMPANY_SESSION_IDLE_MS,
+      userAgent,
+    });
+    const emailStatus = await deliver(user, buildAccountCreatedEmail({
+      name: cleanName,
+      username: cleanUsername,
+      companyName: await companyName(link.companyId),
+      loginUrl: `${base}/company-portal/login`,
+    }));
+    return { ...session, user: sanitizeUser(user), emailStatus };
+  };
+
   const createAdminViewSession = async ({ campaign, userAgent = "", ip = "" }) => {
     if (!campaign?.companyId) throw httpError(409, "البرنامج غير مرتبط بجهة بعد.");
     const session = await createSession({
@@ -624,6 +783,11 @@ const createCompanyPortalAuth = ({
     listAccessibleCampaigns,
     getAccessibleCampaign,
     createAdminViewSession,
+    createSignupLink,
+    listSignupLinks,
+    revokeSignupLink,
+    describeSignupLink,
+    registerWithSignupLink,
     audit,
   };
 };
@@ -641,7 +805,10 @@ module.exports = {
   buildInvitationEmail,
   buildResetEmail,
   buildPasswordChangedEmail,
+  buildAccountCreatedEmail,
   GENERIC_LOGIN_ERROR,
+  INVALID_SIGNUP_LINK_ERROR,
+  SIGNUP_LINK_TTL_MS,
   FORGOT_PASSWORD_MESSAGE,
   INVALID_LINK_ERROR,
   ADMIN_VIEW_TTL_MS,
