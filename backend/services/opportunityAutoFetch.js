@@ -23,6 +23,10 @@ const QUERIES = [
 const NOT_ADVERT_HOSTS = /(?:^|\.)(?:linkedin\.com|x\.com|twitter\.com|t\.me|telegram\.me|facebook\.com|instagram\.com|tiktok\.com|youtube\.com|snapchat\.com|wikipedia\.org|darbak\.space)$/i;
 const NOT_APPLY_HOSTS = /(?:^|\.)(?:x\.com|twitter\.com|t\.me|telegram\.me|facebook\.com|instagram\.com|tiktok\.com|youtube\.com|snapchat\.com|whatsapp\.com|wa\.me|pinterest\.com|google\.com|apple\.com|wikipedia\.org)$/i;
 const HINT = /co-?op|cooperative training|تدريب تعاوني|التدريب التعاوني/i;
+// Programmes that sit beside co-op adverts on the same sites but are not co-op:
+// diplomas, courses, Tamheer, graduate programmes and jobs.
+const NOT_COOP_TITLE = /دبلوم|دور[ةه]|دورات|تمهير|وظيف[ةه]|وظائف|توظيف|حديثي التخرج|معسكر|diploma|bootcamp|tamheer|graduate program|vacanc|job opening/i;
+const isCoopDraft = (draft) => HINT.test(draft.title || "") || !NOT_COOP_TITLE.test(draft.title || "");
 
 const hash = (value) => crypto.createHash("sha1").update(value).digest("hex");
 const host = (value) => parseUrl(value)?.hostname.replace(/^www\./, "") || "";
@@ -182,7 +186,7 @@ function createOpportunityAutoFetcher({ sanitize, onChange = () => {}, search, f
           if (classifyPage(page, row.url).state !== "ok") continue;
           const { draft, warnings } = await extract({ text: advertText(page, row.url), url: row.url,
             cityOptions: cityOptions.filter(Boolean), majorOptions: majorOptions.filter(Boolean), specialtyOptions: specialtyOptions.filter(Boolean) }, { now });
-          if (warnings.some((w) => /لا يبدو تدريبًا تعاونيًا|اسم الجهة/.test(w)) || (draft.deadline && draft.deadline < today)) continue;
+          if (warnings.some((w) => /لا يبدو تدريبًا تعاونيًا|اسم الجهة/.test(w)) || !isCoopDraft(draft) || (draft.deadline && draft.deadline < today)) continue;
           const key = organizationKey(draft.organizationName);
           if (!key) continue;
           const official = /^https:/.test(draft.applicationUrl) && host(draft.applicationUrl) !== host(row.url);
@@ -267,4 +271,4 @@ function createOpportunityAutoFetcher({ sanitize, onChange = () => {}, search, f
   return { run: safe(run), runIfDue: safe(runIfDue), start, status, review };
 }
 
-module.exports = { createOpportunityAutoFetcher, pageLogo, specialtiesByCategory, completeDraft, organizationKey, sameOrganization, matchExisting, pageLinks, advertText, pickBest, decide, QUERIES };
+module.exports = { createOpportunityAutoFetcher, pageLogo, specialtiesByCategory, completeDraft, organizationKey, sameOrganization, matchExisting, pageLinks, advertText, pickBest, decide, isCoopDraft, QUERIES };

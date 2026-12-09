@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { organizationKey, sameOrganization, matchExisting, pageLinks, advertText, pickBest, decide, pageLogo, specialtiesByCategory, completeDraft } = require("../services/opportunityAutoFetch");
+const { organizationKey, sameOrganization, matchExisting, pageLinks, advertText, pickBest, decide, pageLogo, specialtiesByCategory, completeDraft, isCoopDraft } = require("../services/opportunityAutoFetch");
 
 const same = (a, b) => sameOrganization(organizationKey(a), organizationKey(b));
 // Accepted: one organisation written different ways, including aliases.
@@ -20,6 +20,11 @@ const html = `<main><p>برنامج التدريب التعاوني</p><a href="
   <a href="https://careers.example.sa/coop">رابط التقديم</a><a href="https://wa.me/123">واتساب</a>
   <a href="http://plain.example.sa/x">غير آمن</a><a href="https://careers.example.sa/coop">مكرر</a></main>`;
 assert.deepEqual(pageLinks(html, "https://www.aggregator.sa/post/1"), [{ text: "رابط التقديم", href: "https://careers.example.sa/coop" }]);
+assert.strictEqual(isCoopDraft({ title: "برامج الدبلوم التطبيقي والتدريب المهني" }), false);
+assert.strictEqual(isCoopDraft({ title: "وظائف إدارية" }), false);
+assert.strictEqual(isCoopDraft({ title: "برنامج التدريب التعاوني" }), true);
+assert.strictEqual(isCoopDraft({ title: "Co-op Trainee – Job ID 12" }), true);
+assert.strictEqual(isCoopDraft({ title: "متدرب هندسة" }), true);
 assert.ok(advertText({ text: html }, "https://www.aggregator.sa/post/1").includes("- رابط التقديم: https://careers.example.sa/coop"));
 
 // The same advert on several sites becomes one opportunity; the copy with the official link wins.
