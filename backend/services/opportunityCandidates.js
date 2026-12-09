@@ -53,7 +53,10 @@ async function createOpportunityCandidate(input, { isDemo = false, session = nul
   const classification = await classifyCandidate(data, { isDemo, session, previews });
   const payload = { ...data, ...classification, isDemo,
     importedVia: audit.importedVia || "manual", importSource: audit.importSource,
-    importRunId: audit.importRunId, importedAt: audit.importedAt };
+    importRunId: audit.importRunId, importedAt: audit.importedAt,
+    ...(audit.discoveryKey ? { discoveryKey: audit.discoveryKey, discoveryHash: audit.discoveryHash,
+      discoveryLastSeenAt: audit.importedAt, discoveryChannels: audit.discoveryChannels } : {}) };
+  if (audit.skipDuplicates && classification.status === "duplicate") return new Candidate(payload);
   if (dryRun) return new Candidate(payload);
   if (session) return (await Candidate.create([payload], { session }))[0];
   return Candidate.create(payload);
@@ -100,7 +103,7 @@ async function publishCandidate(id, { mode = "publish", fields = [], expectedUpd
   // Both writes commit together. A failed publication leaves no orphan public
   // opportunity and does not mark an inbox row published. Requires replica set.
   await mongoose.connection.transaction(async (session) => {
-    const candidate = await Candidate.findById(id).session(session);
+    const candidate = await Candidate.findById(id).select("+discoveryChannels").session(session);
     if (!candidate) fail(404, "المرشح غير موجود.");
     if (candidate.isDemo) fail(409, "البيانات التجريبية لا تُنشر ولا تعدّل الفرص الحقيقية.");
     if (candidate.status === "published") { result = candidate; return; }
@@ -142,6 +145,10 @@ async function publishCandidate(id, { mode = "publish", fields = [], expectedUpd
     await candidate.save({ session });
     result = candidate;
   });
+  if ((result?.discoveryKey || result?.discoveryChannels?.length) && result.publishedOpportunityId) {
+    try { await require("./autoApplySupplyEditorial").bridgePublishedOpportunity(result.publishedOpportunityId, result); }
+    catch { console.warn("SHARED_DISCOVERY_PUBLISHED_BRIDGE_FAILED"); }
+  }
   return result;
 }
 

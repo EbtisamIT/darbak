@@ -60,7 +60,8 @@ function mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
   const launch = (trigger, execute = run) => async (_req, res) => {
     try {
       const result = await execute({ trigger, env });
-      const status = result.status === "already_running" ? 409 : result.status === "failed" ? 502 : 200;
+      const status = result.status === "already_running" || result.skipped === "BUSY" ? 409 :
+        result.status === "failed" || result.error === "AUTO_FETCH_FAILED" ? 502 : 200;
       res.status(status).json(result);
       if (trigger !== "admin" && result.finishedAt) {
         void shadowReport().then(({ warnings }) => {
@@ -77,7 +78,7 @@ function mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
   app.post("/api/internal/auto-apply-supply/run", enabled, authenticateScheduler, shadowOnly, ready, launch("scheduler"));
   app.post("/api/internal/auto-apply-supply/verification/run", enabled, authenticateScheduler, shadowOnly, ready,
     launch("verification", sweep));
-  app.post("/api/admin/auto-apply-supply/run", enabled, requireAdmin, ready, launch("admin"));
+  app.post("/api/admin/auto-apply-supply/run", requireAdmin, shadowOnly, ready, launch("admin"));
   const canaryEnabled = (_req, res, next) => {
     res.set("Cache-Control", "no-store");
     if (env.AUTO_APPLY_SUPPLY_CANARY_ENABLED !== "true") return res.sendStatus(404);

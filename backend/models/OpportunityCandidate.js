@@ -30,6 +30,10 @@ const candidateSchema = new mongoose.Schema({
   reviewStatus: { type: String, enum: require("../services/opportunityEnrichmentAssessment").REVIEW_STATUSES },
   majorScope: { type: String, enum: ["specific", "all", "broad", "unknown"] }, rawMajors: [String], rawCities: [String],
   extractionEvidence: { type: mongoose.Schema.Types.Mixed, select: false }, manualFields: [String],
+  discoveryKey: String,
+  discoveryHash: String,
+  discoveryLastSeenAt: Date,
+  discoveryChannels: { type: [mongoose.Schema.Types.Mixed], default: undefined, select: false },
   importedVia: { type: String, enum: ["agent", "manual", "official_discovery"] },
   importSource: String, importRunId: String, importedAt: Date,
   searchDiscovery: { type: new mongoose.Schema({ provider: String, resultTitle: String, resultDescription: String, resultPublishedAt: Date,
@@ -37,6 +41,7 @@ const candidateSchema = new mongoose.Schema({
   demoExistingSnapshot: { type: mongoose.Schema.Types.Mixed, select: false },
   discoveredEmails: [{ _id: false, email: String, type: { type: String, enum: EMAIL_TYPES }, sourceUrl: String, confidence: { type: Number, min: 0, max: 100 } }],
 }, { timestamps: true, optimisticConcurrency: true });
+candidateSchema.index({ discoveryKey: 1 }, { unique: true, partialFilterExpression: { discoveryKey: { $type: "string" } } });
 candidateSchema.index({ status: 1, discoveredAt: -1 });
 candidateSchema.index({ discoveredAt: -1 });
 candidateSchema.index({ sourceType: 1, programType: 1, discoveredAt: -1 });

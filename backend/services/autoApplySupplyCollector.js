@@ -7,6 +7,7 @@ const { classifySupplyBatch, classifierSettings, classificationHash, emptyAiMetr
 const { legacyEmailObservation } = require("./legacyAutoApplySupply");
 const { settings, discoveryPlan } = require("./autoApplySupplyCollectorConfig");
 const { extractPage, extractSearchLead, channelForUrl, secureUrl, programType, geography } = require("./autoApplySupplyExtraction");
+const { classifyPage } = require("./opportunityLinkCheck");
 const { SOURCES } = require("./opportunityDiscovery/sources");
 const { registrySources } = require("./opportunityDiscovery/management");
 const { createReader, allowedUrl } = require("./opportunityDiscovery/http");
@@ -139,6 +140,7 @@ async function runAutoApplySupplyDiscovery({
   readSource = createReader, searchProvider, ingest = ingestSupply, listRechecks = existingSupply,
   reportInventory = shadowInventory,
   recheck = recordSupplyRecheck, listDarbak = existingDarbak, classifyBatch = classifySupplyBatch, canarySlot, retryCandidateIds = [],
+  onObservation, onProgram, searchQueries, comparison = false,
   revise = reviseCanarySupply, loadCanaryRecords = (ids) => Supply.find({ _id: { $in: ids } }).limit(6).lean(),
 } = {}) {
   const startedAt = clock();
@@ -152,7 +154,7 @@ async function runAutoApplySupplyDiscovery({
   const aiSettings = classifierSettings(env);
   const isCanary = trigger === "canary";
   const destinations = shadow || (isCanary && canarySlot === 5);
-  const quality = shadow || (isCanary && [4, 5].includes(canarySlot));
+  const quality = comparison || shadow || (isCanary && [4, 5].includes(canarySlot));
   const dynamic = shadow || (isCanary && [3, 4, 5].includes(canarySlot)) || env.AUTO_APPLY_SUPPLY_DYNAMIC_DISCOVERY === "true";
   const end = +startedAt + (quality ? 180000 : RUN_BUDGET_MS);
   let discoveryEnd = shadow ? end - 45000 : isCanary ? +startedAt + (destinations ? 65000 : 90000) : end;
@@ -200,6 +202,7 @@ async function runAutoApplySupplyDiscovery({
       metrics.quality[candidate.geographyStatus || "UNKNOWN"] += 1;
     }
     if (preview) {
+      onObservation?.(candidate);
       metrics.needsReview += Number(candidate.verificationStatus !== "VERIFIED");
       return;
     }
@@ -271,11 +274,19 @@ async function runAutoApplySupplyDiscovery({
     const strategy = strategyFor(source);
     const result = await strategy.extractJob(reference, source, reader);
     if (!result.page) return [];
+    const pageState = onProgram && classifyPage(result.page, reference.url).state;
+    if (["closed", "gone"].includes(pageState)) {
+      metrics.stages.stalePages = (metrics.stages.stalePages || 0) + 1;
+      return [];
+    }
     metrics.stages.processedPages += 1;
     const beforePrograms = metrics.stages.relevantPrograms;
     const programs = [];
     let candidates = extractPage(result.page, source, { jobs: result.jobs, query, diagnostics: metrics.stages,
-      allowUnknown: dynamic, quality, onProgram: destinations ? (item) => programs.push(item) : undefined });
+      allowUnknown: dynamic, quality, onProgram: destinations || onProgram ? (item) => {
+        if (destinations) programs.push(item);
+        onProgram?.(item);
+      } : undefined });
     const relevant = metrics.stages.relevantPrograms > beforePrograms;
     if (relevant) metrics.stages.trainingPages += 1;
     if (destinations && relevant) {
@@ -365,7 +376,8 @@ async function runAutoApplySupplyDiscovery({
 
   try {
     if (provider === undefined) provider = configuredSearchProvider();
-    const { sources, queries } = discoveryPlan(config, await registry(), startedAt);
+    const { sources, queries: plannedQueries } = discoveryPlan(config, await registry(), startedAt);
+    const queries = searchQueries?.slice(0, config.maxQueries) || plannedQueries;
     if (isCanary && quality && !preview) {
       const priorRows = await loadCanaryRecords(retryCandidateIds);
       if ((!destinations && retryCandidateIds.length !== 4) || (destinations && ![4, 5, 6].includes(retryCandidateIds.length)) ||

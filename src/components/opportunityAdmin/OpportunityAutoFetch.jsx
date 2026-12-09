@@ -69,7 +69,7 @@ export default function OpportunityAutoFetch({ password, onChange = () => {}, on
             ? `آخر بحث: ${formatDate(state.lastRunAt)} · قرأ ${summary?.pages || 0} صفحة جديدة · ${state.autoPublish ? `نشر ${summary?.published || 0} · ` : ""}للمراجعة ${summary?.drafts || 0} · موجودة عندك مسبقًا ${summary?.alreadyListed || 0}`
             : "لم يكتمل أول بحث بعد."}
           {state.running && " · البحث يعمل الآن، حدّثي بعد دقائق."}
-          {!state.autoPublish && " · لا يُنشر شيء بدون موافقتك."}
+          {state.shared ? " · النتائج الجديدة تروح لصندوق مراجعة الفرص." : !state.autoPublish && " · لا يُنشر شيء بدون موافقتك."}
         </p>
       )}
       {searchProblem && <p role="alert" style={{ margin: 0, color: "#ffb9b9", fontSize: "13px" }}>{searchProblem}</p>}

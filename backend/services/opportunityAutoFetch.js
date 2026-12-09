@@ -154,7 +154,7 @@ function decide(item, { knownActive, knownAny }) {
   return confident && !knownAny ? "publish" : "draft";
 }
 
-function createOpportunityAutoFetcher({ sanitize, onChange = () => {}, search, fetcher = fetchPage, extract = extractOpportunityDraft, log = console } = {}) {
+function createOpportunityAutoFetcher({ sanitize, onChange = () => {}, search, fetcher = fetchPage, extract = extractOpportunityDraft, log = console, useShared = false } = {}) {
   const Opportunity = require("../models/Opportunity");
   const State = require("../models/OpportunityLinkCheckState");
   const Seen = require("../models/OpportunityAutoFetchSeen");
@@ -168,6 +168,16 @@ function createOpportunityAutoFetcher({ sanitize, onChange = () => {}, search, f
     const lease = await State.findOneAndUpdate({ _id: "auto-fetch", $or: [{ leaseUntil: null }, { leaseUntil: { $lt: now } }] },
       { $set: { leaseUntil: new Date(now.getTime() + LEASE_MS), leaseOwner: owner } }, { new: true });
     if (!lease) return { skipped: "BUSY" };
+    if (useShared) {
+      try {
+        if (process.env.AUTO_APPLY_REAL_SEND_ENABLED !== "false") return { status: "failed", error: "SHADOW_GUARD_ACTIVE" };
+        const summary = await require("./sharedOpportunityDiscovery").collectSharedOpportunityDiscovery({ now });
+        await State.updateOne({ _id: "auto-fetch", leaseOwner: owner }, { $set: { lastRunAt: now, lastSummary: summary } });
+        return summary;
+      } finally {
+        await State.updateOne({ _id: "auto-fetch", leaseOwner: owner }, { $set: { leaseUntil: null } });
+      }
+    }
     const summary = { searched: 0, pages: 0, adverts: 0, alreadyListed: 0, published: 0, drafts: 0, error: "" };
     try {
       const byUrl = new Map();
@@ -261,7 +271,7 @@ function createOpportunityAutoFetcher({ sanitize, onChange = () => {}, search, f
     const running = Boolean(state?.leaseUntil && new Date(state.leaseUntil) > new Date());
     const due = !state?.lastRunAt || Date.now() - new Date(state.lastRunAt) >= RUN_EVERY_MS;
     if (due && !running) setImmediate(safe(runIfDue));
-    return { lastRunAt: state?.lastRunAt || null, lastSummary: state?.lastSummary || null, running: running || due, autoPublish: autoPublish(), drafts, published };
+    return { lastRunAt: state?.lastRunAt || null, lastSummary: state?.lastSummary || null, running: running || due, shared: useShared, autoPublish: !useShared && autoPublish(), drafts, published };
   }
 
   async function review(id, action, { now = new Date() } = {}) {

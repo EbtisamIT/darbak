@@ -20338,7 +20338,11 @@ app.post(
 );
 
 app.use('/api/internal/opportunity-discovery/import', createOpportunityImportRouter());
-require("./services/autoApplySupplyCollectorRoutes").mountAutoApplySupplyCollectorRoutes(app, requireAdmin);
+const opportunityAutoFetcher = createOpportunityAutoFetcher({ useShared: true,
+  sanitize: (body) => sanitizeOpportunityPayload(body), onChange: () => invalidateOpportunityReadCache() });
+require("./services/autoApplySupplyCollectorRoutes").mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
+  run: ({ trigger }) => trigger === "scheduler" ? opportunityAutoFetcher.runIfDue() : opportunityAutoFetcher.run(),
+});
 
 const invalidateOpportunityReadCache = () => {
   for (const key of readCache.keys()) {
@@ -20539,7 +20543,6 @@ app.get('/api/admin/interview-questions', requireAdmin, async (req, res) => {
 });
 
 const opportunityLinkChecker = createOpportunityLinkChecker({ onChange: invalidateOpportunityReadCache });
-const opportunityAutoFetcher = createOpportunityAutoFetcher({ sanitize: (body) => sanitizeOpportunityPayload(body), onChange: invalidateOpportunityReadCache });
 
 // Quick add: reads a pasted advert (link or text) and returns a draft for the
 // admin form. Nothing is saved here; the admin reviews and saves as usual.
