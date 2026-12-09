@@ -99,7 +99,7 @@ const INSTRUCTIONS = `You extract a Saudi cooperative-training (تدريب تع�
 Use ONLY facts written in the advert. Never guess. Leave a string empty, a list empty, or an enum "" when the advert does not say it.
 - organizationName: the hiring organization as written (Arabic name if the advert has it).
 - title: the programme or role title as written, short.
-- isCooperativeTraining: true only if the advert is for cooperative training / co-op / تدريب تعاوني students.
+- isCooperativeTraining: true only if the advert is for cooperative training / co-op / تدريب تعاوني students. False for diplomas, courses, Tamheer, graduate programmes and jobs, and when co-op is only mentioned in passing (a menu, a related link) rather than being what the advert offers.
 - cities: choose only from the allowed list, matching cities the advert names. Remote-only adverts: empty list.
 - allMajors: true when the advert is open to all majors. Otherwise false and pick majorCategories only from the allowed list that the advert's majors clearly belong to.
 - specialties: when an allowed specialties list is given, the specific majors the advert names, each mapped to the closest allowed name; empty when the advert only names broad fields or no list is given.
