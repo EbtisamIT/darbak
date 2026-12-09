@@ -26,6 +26,8 @@ const applications = [
     major: "محاسبة",
     city: "الرياض",
     email: "sara@example.com",
+    university: "جامعة الملك سعود",
+    cvUrl: "https://files.example.com/sara.pdf",
     status: "submitted",
     submittedAt: "2026-12-01T10:00:00Z",
     statusHistory: [{ status: "submitted", changedAt: "2026-12-01T10:00:00Z" }],
@@ -38,7 +40,7 @@ const mockApi = ({ mode = "company" } = {}) => {
     if (url.endsWith("/api/company-portal-account/me")) {
       return Promise.resolve({ data: {
         mode,
-        user: mode === "company" ? { name: "نورة", username: "noura" } : null,
+        user: mode === "company" ? { name: "نورة", username: "noura", role: "PROGRAM_MANAGER" } : null,
         company: { name: "ركيز", logoUrl: "" },
         programs: [program],
         expiresAt: "2099-01-01T00:00:00Z",
@@ -48,7 +50,7 @@ const mockApi = ({ mode = "company" } = {}) => {
       applications,
       statusSummary: program.statusSummary,
       pagination: { page: 1, limit: 50, total: 1 },
-      filters: { majors: ["محاسبة"], cities: ["الرياض"] },
+      filters: { majors: ["محاسبة"], universities: ["جامعة الملك سعود"], cities: ["الرياض"] },
     } });
   });
 };
@@ -70,8 +72,9 @@ test("signed-in company users see their program summary and applicants with a be
   mockApi();
   render(<CompanyAccountPortalPage theme="light" setTheme={jest.fn()} />);
   expect(await screen.findByRole("heading", { name: "تدريب المحاسبة" })).toBeInTheDocument();
-  expect(screen.getByText("ركيز")).toBeInTheDocument();
-  expect(screen.getByText(/نورة/)).toBeInTheDocument();
+  expect(screen.getAllByText("ركيز").length).toBeGreaterThan(0);
+  expect(screen.getByRole("navigation", { name: "مسار التنقل" })).toHaveTextContent("بوابة الجهات");
+  expect(screen.getAllByText(/نورة/).length).toBeGreaterThan(0);
   expect(await screen.findByText("سارة")).toBeInTheDocument();
   expect(axios.get).toHaveBeenCalledWith(
     expect.stringContaining("/api/company-portal-account/me"),
@@ -80,12 +83,56 @@ test("signed-in company users see their program summary and applicants with a be
   expect(screen.queryByText("أنت الآن تستعرض البوابة بصلاحية إدارة دربك")).not.toBeInTheDocument();
   expect(screen.getByLabelText("التخصص")).toBeInTheDocument();
   expect(screen.getByLabelText("المدينة")).toBeInTheDocument();
+  expect(screen.getByLabelText("الجامعة")).toBeInTheDocument();
+  expect(screen.getByText("عرض 1-1 من أصل 1 متقدمين")).toBeInTheDocument();
+  expect(screen.getByText("البيانات تُستخدم لغرض التوظيف أو التدريب فقط.")).toBeInTheDocument();
 
   fireEvent.click(screen.getByText("سارة"));
   const drawer = await screen.findByRole("dialog");
   expect(within(drawer).getByText("لماذا تريد التدريب؟")).toBeInTheDocument();
   expect(within(drawer).getByText("sara@example.com")).toBeInTheDocument();
   expect(within(drawer).getByText("سجل الحالة")).toBeInTheDocument();
+  expect(within(drawer).getByTitle("السيرة الذاتية - سارة")).toHaveAttribute("src", "https://files.example.com/sara.pdf");
+});
+
+test("status cards filter the table, the reset button clears filters and the status pill updates one applicant", async () => {
+  window.sessionStorage.setItem("darbak_company_portal_session", JSON.stringify({ token, expiresAt: "2099-01-01T00:00:00Z" }));
+  mockApi();
+  axios.patch.mockResolvedValue({ data: { changedCount: 1 } });
+  render(<CompanyAccountPortalPage theme="light" setTheme={jest.fn()} />);
+  expect(await screen.findByText("سارة")).toBeInTheDocument();
+
+  const reviewCard = screen.getByRole("button", { name: /قيد المراجعة/ });
+  fireEvent.click(reviewCard);
+  expect(reviewCard).toHaveAttribute("aria-pressed", "true");
+  await waitFor(() => expect(axios.get).toHaveBeenCalledWith(
+    expect.stringContaining("/programs/p1/applications"),
+    expect.objectContaining({ params: expect.objectContaining({ status: "under_review", limit: 25 }) })
+  ));
+
+  expect(screen.queryByText("إعادة تعيين الفلاتر")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("المدينة"), { target: { value: "الرياض" } });
+  fireEvent.click(screen.getByText("إعادة تعيين الفلاتر"));
+  expect(screen.getByLabelText("المدينة")).toHaveValue("");
+  expect(screen.queryByText("إعادة تعيين الفلاتر")).not.toBeInTheDocument();
+
+  expect(screen.queryByText("تحديث الحالة")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText("تحديد سارة"));
+  expect(screen.getByText("تحديث الحالة")).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText("حالة سارة"), { target: { value: "interview" } });
+  await waitFor(() => expect(axios.patch).toHaveBeenCalledWith(
+    expect.stringContaining("/programs/p1/applications/status"),
+    { applicationIds: ["app1"], status: "interview" },
+    expect.anything()
+  ));
+
+  fireEvent.click(screen.getByLabelText("خيارات سارة"));
+  expect(screen.getByRole("menuitem", { name: "إرسال بريد" })).toHaveAttribute("href", "mailto:sara@example.com");
+
+  fireEvent.click(screen.getByRole("button", { name: "الحساب" }));
+  expect(screen.getByText("مسؤول البرنامج")).toBeInTheDocument();
+  expect(screen.getByRole("menuitem", { name: "تسجيل الخروج" })).toBeInTheDocument();
 });
 
 test("admin view without the admin password in this tab does not open anything", async () => {
