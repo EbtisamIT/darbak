@@ -17,6 +17,7 @@ import {
   useNavigate,
 } from "react-router-dom";
 import "./App.css";
+import { getSavedTheme, resolveInitialTheme, THEME_STORAGE_KEY } from "./utils/themePreference";
 import Navbar from "./pages/Navbar";
 import HomePage from "./pages/HomePage";
 import Footer from "./pages/Footer";
@@ -52,6 +53,9 @@ const CompanyApplicationsSharePage = lazy(() => import("./pages/CompanyApplicati
 const CompanyAdvertisingPage = lazy(() => import("./pages/CompanyAdvertisingPage"));
 const CompanyPortalPage = lazy(() => import("./pages/CompanyPortalPage"));
 const CompanyProgramOverviewPage = lazy(() => import("./pages/CompanyProgramOverviewPage"));
+const CompanyPortalLoginPage = lazy(() => import("./pages/CompanyPortalLoginPage"));
+const CompanyPortalPasswordPage = lazy(() => import("./pages/CompanyPortalPasswordPage"));
+const CompanyAccountPortalPage = lazy(() => import("./pages/CompanyAccountPortalPage"));
 const CompaniesPage = lazy(() => import("./pages/CompaniesPage"));
 const CompanyProfilePage = lazy(() => import("./pages/CompanyProfilePage"));
 const MyApplicationsPage = lazy(() => import("./pages/MyApplicationsPage"));
@@ -1191,7 +1195,10 @@ function AppLayout({ theme, setTheme }) {
   const isCompanyApplicationsSharePage = location.pathname.startsWith(
     "/company-applications/"
   );
-  const isCompanyPortalPage = location.pathname.startsWith("/company/");
+  const isCompanyPortalPage =
+    location.pathname.startsWith("/company/") ||
+    location.pathname === "/company-portal" ||
+    location.pathname.startsWith("/company-portal/");
   const isHomePage = location.pathname === "/";
   const appStyle = {
     minHeight: "100vh",
@@ -1420,6 +1427,11 @@ function AppLayout({ theme, setTheme }) {
                 path="/company-applications/:shareToken"
                 element={<CompanyApplicationsSharePage />}
               />
+              <Route path="/company-portal/login" element={<CompanyPortalLoginPage theme={theme} setTheme={setTheme} />} />
+              <Route path="/company-portal/set-password" element={<CompanyPortalPasswordPage kind="setup" theme={theme} setTheme={setTheme} />} />
+              <Route path="/company-portal/reset-password" element={<CompanyPortalPasswordPage kind="reset" theme={theme} setTheme={setTheme} />} />
+              <Route path="/company-portal/admin-view/:campaignId" element={<CompanyAccountPortalPage theme={theme} setTheme={setTheme} />} />
+              <Route path="/company-portal" element={<CompanyAccountPortalPage theme={theme} setTheme={setTheme} />} />
               <Route path="/company/:companySlug" element={<CompanyPortalPage theme={theme} setTheme={setTheme} />} />
               <Route path="/company/:companySlug/program/:programId" element={<CompanyProgramOverviewPage theme={theme} setTheme={setTheme} />} />
               <Route path="/p/:slug" element={<PortfolioPage />} />
@@ -1443,17 +1455,31 @@ function AppLayout({ theme, setTheme }) {
 function App() {
   const [theme, setTheme] = useState(() => {
     if (typeof window === "undefined") return "dark";
-    return window.localStorage.getItem("darbak_theme") || "dark";
+    return resolveInitialTheme({
+      pathname: window.location.pathname,
+      storage: window.localStorage,
+      matchMedia: window.matchMedia?.bind(window),
+    });
   });
+
+  // Only a theme the visitor picked is saved, so a system-based default keeps
+  // following the system until they choose.
+  const [themeChosen, setThemeChosen] = useState(() =>
+    typeof window !== "undefined" && Boolean(getSavedTheme(window.localStorage))
+  );
+  const chooseTheme = useCallback((value) => {
+    setThemeChosen(true);
+    setTheme(value);
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
-    window.localStorage.setItem("darbak_theme", theme);
-  }, [theme]);
+    if (themeChosen) window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+  }, [theme, themeChosen]);
 
   return (
     <Router>
-      <AppLayout theme={theme} setTheme={setTheme} />
+      <AppLayout theme={theme} setTheme={chooseTheme} />
     </Router>
   );
 }

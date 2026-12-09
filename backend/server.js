@@ -15854,19 +15854,26 @@ app.get('/api/company-apply/:companySlug/context', async (req, res) => {
 const escapeCsvCell = (value = "") =>
   `"${String(value ?? "").replace(/"/g, '""').replace(/\r?\n/g, " ")}"`;
 
-const getCompanyShareApplications = async ({ shareToken = "", query = {}, includeAll = false } = {}) => {
-  const campaign = await getCompanyApplicationCampaignByShareToken(shareToken);
-  if (!campaign) return null;
+// Applicant listing for one campaign. The legacy share link and the
+// authenticated company portal both read applicants through this function.
+const getCompanyCampaignApplications = async ({ campaign, query = {}, includeAll = false } = {}) => {
+  if (!campaign?._id) return null;
 
   const search = (query.search || "").toString().trim().slice(0, 100);
   const major = (query.major || "").toString().trim().slice(0, 140);
   const university = (query.university || "").toString().trim().slice(0, 140);
+  const city = (query.city || "").toString().trim().slice(0, 120);
+  const status = (query.status || "").toString().trim();
   const page = Math.max(1, Number.parseInt(query.page, 10) || 1);
   const limit = Math.min(100, Math.max(10, Number.parseInt(query.limit, 10) || 50));
   const filters = [{ campaignId: campaign._id.toString() }, { isDemo: { $ne: true } }];
 
   if (major) filters.push({ major });
   if (university) filters.push({ university });
+  if (city) filters.push({ city });
+  if (status && COMPANY_APPLICATION_STATUS_FLOW.includes(status)) {
+    filters.push({ status: { $in: getCompanyApplicationStatusFilterValues(status) } });
+  }
   if (search) {
     const expression = new RegExp(escapeRegex(search), "i");
     filters.push({
@@ -15900,6 +15907,12 @@ const getCompanyShareApplications = async ({ shareToken = "", query = {}, includ
           universities: [
             { $match: { university: { $type: "string", $ne: "" } } },
             { $group: { _id: "$university" } },
+            { $sort: { _id: 1 } },
+            { $limit: 100 },
+          ],
+          cities: [
+            { $match: { city: { $type: "string", $ne: "" } } },
+            { $group: { _id: "$city" } },
             { $sort: { _id: 1 } },
             { $limit: 100 },
           ],
@@ -15943,8 +15956,69 @@ const getCompanyShareApplications = async ({ shareToken = "", query = {}, includ
     filters: {
       majors: (facets[0]?.majors || []).map((item) => item._id),
       universities: (facets[0]?.universities || []).map((item) => item._id),
+      cities: (facets[0]?.cities || []).map((item) => item._id),
     },
   };
+};
+
+const getCompanyShareApplications = async ({ shareToken = "", query = {}, includeAll = false } = {}) => {
+  const campaign = await getCompanyApplicationCampaignByShareToken(shareToken);
+  if (!campaign) return null;
+  return getCompanyCampaignApplications({ campaign, query, includeAll });
+};
+
+const buildCompanyApplicationsCsv = (applications = []) => {
+  const rows = [
+    [
+      "Full Name",
+      "Email",
+      "Phone",
+      "University",
+      "Major",
+      "City",
+      "GPA",
+      "Training / Graduation Info",
+      "LinkedIn",
+      "CV URL",
+      "Training Letter URL",
+      "Submitted At",
+    ],
+    ...applications.map((application) => [
+      application.fullName,
+      application.email,
+      application.phone,
+      application.university,
+      application.major,
+      application.city,
+      application.gpa,
+      application.trainingInfo,
+      application.linkedinUrl,
+      application.cvUrl,
+      application.trainingLetterUrl,
+      application.submittedAt
+        ? new Date(application.submittedAt).toISOString()
+        : "",
+    ]),
+  ];
+  return `\ufeff${rows.map((row) => row.map(escapeCsvCell).join(",")).join("\r\n")}`;
+};
+
+const recordCompanyCampaignCsvExport = (campaign = {}) =>
+  CompanyApplicationCampaign.updateOne(
+    { _id: campaign._id },
+    { $set: { lastCsvExportAt: new Date() }, $inc: { csvExportCount: 1 } }
+  );
+
+const sendCompanyApplicationsCsv = (res, applications = []) => {
+  const date = new Date().toISOString().slice(0, 10);
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="darbak-applications-${date}.csv"`
+  );
+  res.send(buildCompanyApplicationsCsv(applications));
 };
 
 const recordCompanyReviewLinkOpen = async (campaign = {}) => {
@@ -15968,6 +16042,22 @@ const recordCompanyReviewLinkOpen = async (campaign = {}) => {
   }
   await CompanyApplicationCampaign.updateOne(filter, update);
 };
+
+// Legacy access links (per-program share token and company ?access= link).
+// They stay on until every active company has a portal account; setting
+// COMPANY_LEGACY_PORTAL_LINKS=off retires them without deleting any data.
+const companyLegacyPortalLinksEnabled = () =>
+  (process.env.COMPANY_LEGACY_PORTAL_LINKS || "on").toLowerCase() !== "off";
+const legacyCompanyLinkGuard = (req, res, next) => {
+  if (companyLegacyPortalLinksEnabled()) return next();
+  res.status(410).json({
+    error: "تم إيقاف روابط المراجعة القديمة. ادخل من بوابة الجهات باسم المستخدم وكلمة المرور.",
+    code: "legacy_link_retired",
+    loginUrl: `${getFrontendUrl()}/company-portal/login`,
+  });
+};
+app.use("/api/company-applications/share", legacyCompanyLinkGuard);
+app.use("/api/company-portal", legacyCompanyLinkGuard);
 
 app.get('/api/company-applications/share/:shareToken', async (req, res) => {
   try {
@@ -16017,54 +16107,8 @@ app.get('/api/company-applications/share/:shareToken/export', async (req, res) =
     });
     if (!data) return res.status(404).json({ error: "رابط مراجعة الطلبات غير صالح." });
 
-    await CompanyApplicationCampaign.updateOne(
-      { _id: data.campaign._id },
-      { $set: { lastCsvExportAt: new Date() }, $inc: { csvExportCount: 1 } }
-    );
-
-    const rows = [
-      [
-        "Full Name",
-        "Email",
-        "Phone",
-        "University",
-        "Major",
-        "City",
-        "GPA",
-        "Training / Graduation Info",
-        "LinkedIn",
-        "CV URL",
-        "Training Letter URL",
-        "Submitted At",
-      ],
-      ...data.applications.map((application) => [
-        application.fullName,
-        application.email,
-        application.phone,
-        application.university,
-        application.major,
-        application.city,
-        application.gpa,
-        application.trainingInfo,
-        application.linkedinUrl,
-        application.cvUrl,
-        application.trainingLetterUrl,
-        application.submittedAt
-          ? new Date(application.submittedAt).toISOString()
-          : "",
-      ]),
-    ];
-    const csv = `\ufeff${rows.map((row) => row.map(escapeCsvCell).join(",")).join("\r\n")}`;
-    const date = new Date().toISOString().slice(0, 10);
-
-    res.setHeader("Cache-Control", "private, no-store");
-    res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
-    res.setHeader("Content-Type", "text/csv; charset=utf-8");
-    res.setHeader(
-      "Content-Disposition",
-      `attachment; filename="darbak-applications-${date}.csv"`
-    );
-    res.send(csv);
+    await recordCompanyCampaignCsvExport(data.campaign);
+    sendCompanyApplicationsCsv(res, data.applications);
   } catch (err) {
     console.error("❌ Company application CSV export error:", err);
     res.status(500).json({ error: "تعذر تصدير الطلبات الآن." });
@@ -16184,43 +16228,60 @@ app.patch('/api/company-applications/share/:shareToken/applications/status', asy
   }
 });
 
+const saveCompanyCampaignOutcome = async ({
+  campaign,
+  outcomeStatus: rawOutcomeStatus = "",
+  selectedApplicationIds: rawSelected = [],
+  changedBy = "company",
+} = {}) => {
+  const fail = (status, message) => {
+    const error = new Error(message);
+    error.status = status;
+    throw error;
+  };
+  if (!serializeCompanyApplicationCampaign(campaign).isEnded) {
+    fail(409, "يمكن تسجيل نتيجة البرنامج بعد انتهاء استقبال الطلبات.");
+  }
+  const outcomeStatus = (rawOutcomeStatus || "").toString();
+  if (!COMPANY_CAMPAIGN_OUTCOME_STATUSES.includes(outcomeStatus)) {
+    fail(400, "نتيجة البرنامج غير صحيحة.");
+  }
+  const selectedApplicationIds = Array.isArray(rawSelected) ? rawSelected : [];
+  if (outcomeStatus === "selected" && !selectedApplicationIds.length) {
+    fail(400, "حدد المقبولين أولًا.");
+  }
+  let acceptedApplications = [];
+  if (outcomeStatus === "selected") {
+    const result = await updateCompanyApplicationsForCampaign({
+      campaign,
+      applicationIds: selectedApplicationIds,
+      status: "accepted",
+      changedBy,
+    });
+    acceptedApplications = result.applications.map(serializeCompanyApplication);
+  }
+  const updated = await CompanyApplicationCampaign.findByIdAndUpdate(
+    campaign._id,
+    { $set: { outcomeStatus, outcomeUpdatedAt: new Date(), updatedBy: changedBy } },
+    { new: true }
+  ).lean();
+  return {
+    campaign: serializeCompanyApplicationCampaign(updated),
+    acceptedApplications,
+  };
+};
+
 app.patch('/api/company-applications/share/:shareToken/outcome', async (req, res) => {
   try {
     const campaign = await getCompanyApplicationCampaignByShareToken(req.params.shareToken);
     if (!campaign) return res.status(404).json({ error: "رابط مراجعة الطلبات غير صالح." });
-    if (!serializeCompanyApplicationCampaign(campaign).isEnded) {
-      return res.status(409).json({ error: "يمكن تسجيل نتيجة البرنامج بعد انتهاء استقبال الطلبات." });
-    }
-    const outcomeStatus = (req.body?.outcomeStatus || "").toString();
-    if (!COMPANY_CAMPAIGN_OUTCOME_STATUSES.includes(outcomeStatus)) {
-      return res.status(400).json({ error: "نتيجة البرنامج غير صحيحة." });
-    }
-    const selectedApplicationIds = Array.isArray(req.body?.selectedApplicationIds)
-      ? req.body.selectedApplicationIds
-      : [];
-    if (outcomeStatus === "selected" && !selectedApplicationIds.length) {
-      return res.status(400).json({ error: "حدد المقبولين أولًا." });
-    }
-    let acceptedApplications = [];
-    if (outcomeStatus === "selected") {
-      const result = await updateCompanyApplicationsForCampaign({
-        campaign,
-        applicationIds: selectedApplicationIds,
-        status: "accepted",
-        changedBy: "company",
-      });
-      acceptedApplications = result.applications.map(serializeCompanyApplication);
-    }
-    const updated = await CompanyApplicationCampaign.findByIdAndUpdate(
-      campaign._id,
-      { $set: { outcomeStatus, outcomeUpdatedAt: new Date(), updatedBy: "company" } },
-      { new: true }
-    ).lean();
-    res.json({
-      success: true,
-      campaign: serializeCompanyApplicationCampaign(updated),
-      acceptedApplications,
+    const result = await saveCompanyCampaignOutcome({
+      campaign,
+      outcomeStatus: req.body?.outcomeStatus,
+      selectedApplicationIds: req.body?.selectedApplicationIds,
+      changedBy: "company",
     });
+    res.json({ success: true, ...result });
   } catch (err) {
     console.error("❌ Company campaign outcome update error:", err);
     res.status(err.status || 500).json({ error: err.message || "تعذر حفظ نتيجة البرنامج." });
@@ -18440,6 +18501,61 @@ app.post('/api/company-portal/:companySlug/requests', async (req, res) => {
     console.error("❌ Company opportunity request error:", err);
     res.status(err.status || 500).json({ error: err.message || "تعذر إرسال طلب الفرصة." });
   }
+});
+
+const summarizeCompanyCampaignStatuses = async (ids = []) => {
+  if (!ids.length) return new Map();
+  const counts = await CompanyApplication.aggregate([
+    { $match: { campaignId: { $in: ids }, isDemo: { $ne: true } } },
+    { $group: { _id: { campaignId: "$campaignId", status: "$status" }, count: { $sum: 1 } } },
+  ]);
+  return counts.reduce((map, item) => {
+    const campaignId = item._id?.campaignId;
+    if (!campaignId) return map;
+    const summary = map.get(campaignId) || emptyCompanyApplicationStatusSummary();
+    const status = normalizeCompanyApplicationStatusValue(item._id?.status);
+    const count = Number(item.count || 0);
+    summary.total += count;
+    if (Object.prototype.hasOwnProperty.call(summary, status)) summary[status] += count;
+    if (status !== "submitted") summary.reviewed += count;
+    map.set(campaignId, summary);
+    return map;
+  }, new Map());
+};
+
+require("./services/companyPortalAccountRoutes").mountCompanyPortalAccountRoutes(app, {
+  models: {
+    CompanyPortalUser: require("./models/CompanyPortalUser"),
+    CompanyPortalSession: require("./models/CompanyPortalSession"),
+    CompanyPortalAuditLog: require("./models/CompanyPortalAuditLog"),
+    Company,
+    CompanyApplicationCampaign,
+  },
+  sendEmail: sendCompanyApplicationDigestEmail,
+  frontendUrl: getFrontendUrl(),
+  requireAdmin,
+  ensureCompanyForCampaign,
+  findCampaignById: (id) => CompanyApplicationCampaign.findById(id).lean(),
+  findCompanyById: (id) =>
+    mongoose.Types.ObjectId.isValid(id) ? Company.findById(id).lean() : null,
+  getCampaignApplications: getCompanyCampaignApplications,
+  getCampaignApplication: ({ campaign, applicationId }) =>
+    CompanyApplication.findOne({
+      _id: applicationId,
+      campaignId: campaign._id.toString(),
+      isDemo: { $ne: true },
+    }).lean(),
+  summarizeCampaigns: summarizeCompanyCampaignStatuses,
+  updateApplicationStatuses: updateCompanyApplicationsForCampaign,
+  saveCampaignOutcome: saveCompanyCampaignOutcome,
+  recordCsvExport: recordCompanyCampaignCsvExport,
+  sendCsv: sendCompanyApplicationsCsv,
+  serializeCampaign: serializeCompanyApplicationCampaign,
+  serializeApplication: serializeCompanyApplication,
+  serializeCompany: (company) => {
+    const { portalAccessToken, contactEmail, ...safe } = serializeCompany(company);
+    return safe;
+  },
 });
 
 app.get('/api/admin/company-applications', requireAdmin, async (req, res) => {
