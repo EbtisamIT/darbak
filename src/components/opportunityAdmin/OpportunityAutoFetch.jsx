@@ -9,6 +9,25 @@ const formatDate = (value, withTime = true) => (value
   : "");
 const siteOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; } };
 
+export function SharedDiscoveryMetrics({ summary, color }) {
+  return summary?.finishedAt ? (
+        <dl aria-label="أرقام آخر جولة اكتشاف" style={{ margin: 0, display: "flex", flexWrap: "wrap", gap: "6px 16px", fontSize: "13px" }}>
+          {[
+            ["الاستعلامات", summary.searched], ["نتائج البحث", summary.rawResults], ["نتائج ذات صلة", summary.relevantResults],
+            ["صفحات مقروءة", summary.pagesFetched], ["مرشحات جديدة", summary.drafts], ["مرشحات محدّثة", summary.updated],
+            ["تكرار المخزون", summary.duplicates], ["تكرار الاكتشاف", summary.repeatedDiscoveries],
+            ["قديمة أو مغلقة", (summary.stalePages || 0) + (summary.stale || 0)],
+            ["قنوات تقديم", summary.applicationChannels], ["مصادر رسمية", summary.officialSources],
+            ["إخفاقات القراءة", summary.fetchFailures], ["إخفاقات البحث والمعالجة", (summary.collectorFailures || 0) + (summary.failures || 0)],
+          ].map(([label, count]) => (
+            <div key={label} style={{ display: "flex", gap: "5px", color }}>
+              <dt>{label}</dt><dd style={{ margin: 0 }}>{count ?? "—"}</dd>
+            </div>
+          ))}
+        </dl>
+  ) : null;
+}
+
 // Opportunities Darbak found by itself on the web: drafts waiting for one
 // decision, and the ones it published on its own (with an undo).
 export default function OpportunityAutoFetch({ password, onChange = () => {}, onEdit = () => {}, adminColors, cardStyle }) {
@@ -72,6 +91,7 @@ export default function OpportunityAutoFetch({ password, onChange = () => {}, on
           {state.shared ? " · النتائج الجديدة تروح لصندوق مراجعة الفرص." : !state.autoPublish && " · لا يُنشر شيء بدون موافقتك."}
         </p>
       )}
+      {state?.shared && <SharedDiscoveryMetrics summary={summary} color={adminColors.textSoft} />}
       {searchProblem && <p role="alert" style={{ margin: 0, color: "#ffb9b9", fontSize: "13px" }}>{searchProblem}</p>}
       {drafts.map((item) => {
         const official = item.autoFetch?.official;

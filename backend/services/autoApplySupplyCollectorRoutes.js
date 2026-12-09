@@ -20,7 +20,7 @@ function validSchedulerToken(header, secret) {
 
 function mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
   env = process.env, isConnected = () => mongoose.connection.readyState === 1,
-  run = runAutoApplySupplyDiscovery, sweep = runAutoApplySupplyVerificationSweep, reports = mongoRuns(), shadowReport = shadowSupplyReport,
+  run = runAutoApplySupplyDiscovery, unified = false, sweep = runAutoApplySupplyVerificationSweep, reports = mongoRuns(), shadowReport = shadowSupplyReport,
   countSupply = async () => {
     const [byStatus, eligible] = await Promise.all([
       Supply.aggregate([{ $group: { _id: "$verificationStatus", count: { $sum: 1 } } }]),
@@ -201,7 +201,7 @@ function mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
       if (!state.realSendingOff || !state.standardCollectorOff || !state.searchConfigured || !state.openAiConfigured) {
         return res.status(409).json({ error: "CANARY_PREREQUISITES_NOT_MET" });
       }
-      if (!state.nextSlot) return res.status(409).json({ error: "CANARY_SLOT_UNAVAILABLE" });
+      if (unified || !state.nextSlot) return res.status(409).json({ error: "CANARY_SLOT_UNAVAILABLE" });
       const retryCandidateIds = state.nextSlot === 5 ? priorCanaryIds(records.find((item) => item.canarySlot === 4)) :
         state.nextSlot === 4 ? priorCanaryIds(records.find((item) => item.canarySlot === 3)) :
         state.nextSlot === 3 ? (records.find((item) => item.canarySlot === 1)?.metrics?.candidateIds || []).slice(0, 1) : [];

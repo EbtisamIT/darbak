@@ -26,13 +26,20 @@ test("shared discovery invokes the existing extractor once and writes only an In
     run.onObservation(email);
     run.onProgram({ ...program, companyName: "Foreign Employer", geographyStatus: "NON_SAUDI" });
     run.onObservation({ ...portal, companyName: "Stale Employer", evidencePublishedAt: "2024-01-01" });
-    return { status: "completed", pages: 2, queries: 8, fetchFailures: 0, stages: {} };
+    return { status: "completed", pages: 2, pagesFetched: 2, queries: 8, resultsFound: 18,
+      duplicates: 1, fetchFailures: 0, stages: { relevanceQualified: 9 } };
   }, write: async (row, channels) => {
     writes.push({ row, channels });
     return "drafts";
   } });
   assert.equal(called, 1);
   assert.equal(result.drafts, 1);
+  assert.equal(result.rawResults, 18);
+  assert.equal(result.relevantResults, 9);
+  assert.equal(result.pagesFetched, 2);
+  assert.equal(result.applicationChannels, 2);
+  assert.equal(result.officialSources, 1);
+  assert.equal(result.repeatedDiscoveries, 1);
   assert.equal(result.published, 0);
   assert.equal(result.stale, 1);
   assert.equal(writes[0].channels.length, 2);

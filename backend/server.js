@@ -20341,7 +20341,8 @@ app.use('/api/internal/opportunity-discovery/import', createOpportunityImportRou
 const opportunityAutoFetcher = createOpportunityAutoFetcher({ useShared: true,
   sanitize: (body) => sanitizeOpportunityPayload(body), onChange: () => invalidateOpportunityReadCache() });
 require("./services/autoApplySupplyCollectorRoutes").mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
-  run: ({ trigger }) => trigger === "scheduler" ? opportunityAutoFetcher.runIfDue() : opportunityAutoFetcher.run(),
+  unified: true,
+  run: () => opportunityAutoFetcher.run(),
 });
 
 const invalidateOpportunityReadCache = () => {
@@ -20399,6 +20400,7 @@ app.use('/api/admin/opportunity-candidates', createOpportunityCandidateRouter({
   hydrateDarbakOpportunityFromCampaign,
   containsBlockedTerms,
   onPublish: invalidateOpportunityReadCache,
+  sharedDiscovery: opportunityAutoFetcher,
 }));
 
 

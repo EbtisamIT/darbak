@@ -256,6 +256,7 @@ function createOpportunityAutoFetcher({ sanitize, onChange = () => {}, search, f
 
   // Render's free plan sleeps; the run also starts when an admin opens the list.
   function start() {
+    if (useShared) return () => {};
     const first = setTimeout(safe(runIfDue), 4 * 60000); first.unref?.();
     const timer = setInterval(safe(runIfDue), 3600000); timer.unref?.();
     return () => { clearTimeout(first); clearInterval(timer); };
@@ -269,7 +270,7 @@ function createOpportunityAutoFetcher({ sanitize, onChange = () => {}, search, f
         .select("title organizationName applicationUrl sourceUrl deadline autoFetch").sort({ "autoFetch.publishedAt": -1 }).limit(40).lean(),
     ]);
     const running = Boolean(state?.leaseUntil && new Date(state.leaseUntil) > new Date());
-    const due = !state?.lastRunAt || Date.now() - new Date(state.lastRunAt) >= RUN_EVERY_MS;
+    const due = !useShared && (!state?.lastRunAt || Date.now() - new Date(state.lastRunAt) >= RUN_EVERY_MS);
     if (due && !running) setImmediate(safe(runIfDue));
     return { lastRunAt: state?.lastRunAt || null, lastSummary: state?.lastSummary || null, running: running || due, shared: useShared, autoPublish: !useShared && autoPublish(), drafts, published };
   }

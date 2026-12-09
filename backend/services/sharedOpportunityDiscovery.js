@@ -136,7 +136,19 @@ async function collectSharedOpportunityDiscovery({ now = new Date(), preview = f
       } catch (error) { if (error.code === 11000) counters.duplicates += 1; else counters.failures += 1; }
     }
   }
+  const channels = new Set();
+  const officialSources = new Set();
+  for (const [key, program] of programs) {
+    if (official(program)) officialSources.add(program.sourceUrl);
+    for (const observation of observations.get(key) || []) {
+      channels.add(key + "|" + observation.channelType + "|" + exactChannel(observation));
+      if (official(observation)) officialSources.add(observation.officialApplicationSourceUrl || observation.sourceUrl);
+    }
+  }
   return { status: counters.failures ? "partial" : report.status, finishedAt: report.finishedAt, searched: report.queries, pages: report.pages,
+    rawResults: report.resultsFound, relevantResults: report.stages?.relevanceQualified,
+    pagesFetched: report.pagesFetched, applicationChannels: channels.size, officialSources: officialSources.size,
+    repeatedDiscoveries: report.duplicates || 0, collectorFailures: report.errors || 0,
     adverts: programs.size, stalePages: report.stages?.stalePages || 0, alreadyListed: counters.duplicates, ...counters, fetchFailures: report.fetchFailures,
     error: report.errorCodes?.[0]?.code || "", ...(preview ? { preview: true } : {}) };
 }

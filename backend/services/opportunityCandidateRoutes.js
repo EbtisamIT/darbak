@@ -13,7 +13,7 @@ const { REVIEW_STATUSES } = require("./opportunityEnrichmentAssessment");
 const { summarizeCandidates } = require("./opportunityCandidateSummary");
 const { createAutoApplyEmailNetworkRouter } = require("./autoApplyEmailNetworkRoutes");
 
-function createOpportunityCandidateRouter({ requireAdmin, sanitizeOpportunityPayload, containsBlockedTerms, hydrateDarbakOpportunityFromCampaign, onPublish = () => {} }) {
+function createOpportunityCandidateRouter({ requireAdmin, sanitizeOpportunityPayload, containsBlockedTerms, hydrateDarbakOpportunityFromCampaign, onPublish = () => {}, sharedDiscovery }) {
   const router = express.Router();
   router.use(requireAdmin);
   router.use((req, res, next) => {
@@ -71,7 +71,13 @@ function createOpportunityCandidateRouter({ requireAdmin, sanitizeOpportunityPay
     res.json({ data: await enrich(rows), total, page, pages: Math.ceil(total / limit),
       summary: summarizeCandidates(groups, discoveredToday, emailLeads) });
   }));
-  router.get("/discovery", handle(async (req, res) => res.json(await discoveryStatus())));
+  router.get("/discovery", handle(async (req, res) => {
+    const legacy = await discoveryStatus();
+    if (!sharedDiscovery) return res.json(legacy);
+    const state = await sharedDiscovery.status();
+    res.json({ ...legacy, shared: true, run: state.running ? { status: "running" } :
+      state.lastSummary?.finishedAt ? { status: state.lastSummary.status } : null, sharedSummary: state.lastSummary });
+  }));
   // A separate short lease prevents parallel expensive URL tests across workers.
   router.post("/discovery/test-url", handle(async (req, res) => {
     const Run = require("../models/OpportunityDiscoveryRun");
@@ -100,6 +106,12 @@ function createOpportunityCandidateRouter({ requireAdmin, sanitizeOpportunityPay
   // Parent router already requires the existing Admin authorization.
   router.use("/email-network", createAutoApplyEmailNetworkRouter());
   router.post("/discovery/run", handle(async (req, res) => {
+    if (sharedDiscovery) {
+      const state = await sharedDiscovery.status();
+      if (state.running) fail(409, "يوجد اكتشاف قيد التشغيل.");
+      setImmediate(() => sharedDiscovery.run());
+      return res.status(202).json({ status: "running" });
+    }
     const run = await startDiscovery({ mode: req.body?.mode, searchRunId: req.body?.searchRunId });
     res.status(202).json({ runId: run._id, status: run.status });
   }));
@@ -110,7 +122,7 @@ function createOpportunityCandidateRouter({ requireAdmin, sanitizeOpportunityPay
     next();
   });
   router.get("/:id", handle(async (req, res) => {
-    const row = await Candidate.findById(req.params.id).select("+rawContent +demoExistingSnapshot +extractionEvidence").lean();
+    const row = await Candidate.findById(req.params.id).select("+rawContent +demoExistingSnapshot +extractionEvidence +discoveryChannels").lean();
     if (!row) fail(404, "المرشح غير موجود.");
     const existing = row.isDemo && row.demoExistingSnapshot ? row.demoExistingSnapshot : row.existingOpportunityId ?
       await Opportunity.findById(row.existingOpportunityId).select(`${require("./opportunityInboxDraft").fields.join(" ")} updatedAt`).lean() : null;
