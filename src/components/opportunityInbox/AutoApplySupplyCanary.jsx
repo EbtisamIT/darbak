@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import axios from "axios";
+import AutoApplyEditorialSupply from "./AutoApplyEditorialSupply";
 import API_BASE_URL from "../../config/api";
 
 const bootstrapEndpoint = API_BASE_URL + "/api/admin/auto-apply-supply/bootstrap";
@@ -137,6 +138,7 @@ export default function AutoApplySupplyCanary({ password }) {
       {bootstrapResult && <details open><summary>نتيجة الاستيراد وتجربة الترشيحات</summary>
         <pre dir="ltr" aria-label="نتيجة استيراد التوريد">{JSON.stringify(bootstrapResult, null, 2)}</pre>
       </details>}
+      <AutoApplyEditorialSupply password={password} />
       {shadow && <section aria-label="ملخص التوريد اليومي">
         <h3>التوريد الداخلي · {shadow.daily.date}</h3>
         <p>المخزون الموثّق المؤهل · {shadow.verifiedEligibleSupplyCount}</p>

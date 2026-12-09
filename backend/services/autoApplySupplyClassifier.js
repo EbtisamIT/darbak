@@ -132,7 +132,7 @@ function mongoClassificationStore(model = Supply) {
   return {
     list: ({ modelName, limit, now, candidateIds, retryCandidateIds = [] }) => model.find({
       ...(candidateIds ? { _id: { $in: candidateIds } } : {}),
-      verificationStatus: "NEEDS_REVIEW", isActive: true,
+      verificationStatus: "NEEDS_REVIEW", isActive: true, sourceOpportunityId: null,
       $and: [
         { $or: [{ classifierVersion: { $ne: CLASSIFIER_VERSION } }, { "classification.requestedModel": { $ne: modelName } }] },
         { $or: [{ "classificationAttempt.retryAfter": null }, { "classificationAttempt.retryAfter": { $lte: now } },

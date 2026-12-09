@@ -33,7 +33,7 @@ function expiredFilter(now) {
 }
 
 function verificationDueFilter(now, exclude = []) {
-  return { isActive: true, verificationStatus: { $in: UNRESOLVED }, _id: { $nin: exclude },
+  return { isActive: true, verificationStatus: { $in: UNRESOLVED }, sourceOpportunityId: null, _id: { $nin: exclude },
     $or: [{ nextVerificationAttemptAt: null }, { nextVerificationAttemptAt: { $lte: now } }] };
 }
 

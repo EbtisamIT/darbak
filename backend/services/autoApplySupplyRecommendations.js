@@ -10,6 +10,7 @@ const { findEligibleSupply, eligibleSupplyFilter } = require("./autoApplySupply"
 const { normalizeCompanyComparable } = require("./companyDirectorySeeds");
 const { normalizeEmail } = require("./autoApplyEmailNetwork");
 const { evaluatePreferences } = require("./autoApplyV1");
+const { currentEditorialSupply } = require("./autoApplyEditorialSource");
 const { manualFields } = require("./applicationTracker");
 
 const stringId = (value) => value ? String(value) : "";
@@ -94,9 +95,10 @@ function matchSupply(row, profile, now = new Date()) {
 
 async function eligibleRecord(id, contentHash, classificationHash) {
   if (!objectId(id)) return null;
-  return Supply.findOne({ ...eligibleSupplyFilter(), _id: id, ...(contentHash ? { contentHash } : {}),
+  const row = await Supply.findOne({ ...eligibleSupplyFilter(), _id: id, ...(contentHash ? { contentHash } : {}),
     ...(classificationHash !== undefined ? { classificationHash: classificationHash || null } : {}),
   }).lean();
+  return row ? (await currentEditorialSupply([row], new Date()))[0] || null : null;
 }
 
 async function discoverSupply(user, profile) {
@@ -128,7 +130,8 @@ async function previewSupplyForProfile(profile, { tracked = [], applications = [
     const page = await findEligibleSupply({ now, limit: 100, afterId });
     if (!page.length) break;
     afterId = page[page.length - 1]._id;
-    const nativeTargets = page.filter((row) => row.channelType === "DARBAK_APPLICATION")
+    const current = await currentEditorialSupply(page, now);
+    const nativeTargets = current.filter((row) => row.channelType === "DARBAK_APPLICATION")
       .map((row) => supplyTarget(row, now)).filter(Boolean);
     const slugs = nativeTargets.map((target) => target.slug).filter(Boolean);
     const nativeIds = nativeTargets.map((target) => target.nativeId).filter(Boolean);
@@ -143,7 +146,7 @@ async function previewSupplyForProfile(profile, { tracked = [], applications = [
     }).select("slug companyId organizationName").lean() : [];
     const bySlug = new Map(campaigns.map((item) => [item.slug, item]));
     const byId = new Map(campaigns.map((item) => [String(item._id), item]));
-    for (const row of page) {
+    for (const row of current) {
       const match = matchSupply(row, profile, now);
       if (!match || seenKeys.has(match.targetKey) || seenIds.has(stringId(match.opportunityId)) ||
         seenSupplyIds.has(match.supplyId)) continue;

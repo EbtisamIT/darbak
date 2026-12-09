@@ -7,6 +7,7 @@ const { eligibleSupplyFilter } = require("./autoApplySupply");
 const { pilotUserIds } = require("./autoApplyPilot");
 const { shadowSupplyReport } = require("./autoApplySupplyShadowReport");
 const { prepareSupplyBootstrap, writeSupplyBootstrap, supplyBootstrapInventory, supplyProvenance } = require("./autoApplySupplyBootstrap");
+const { prepareEditorial, importEditorial, editorialReport, approveEditorialEmail } = require("./autoApplySupplyEditorial");
 const { runAutoApplySupplyVerificationSweep } = require("./autoApplySupplyVerification");
 const { classifySupplyBatch, classifierSettings } = require("./autoApplySupplyClassifier");
 
@@ -83,6 +84,49 @@ function mountAutoApplySupplyCollectorRoutes(app, requireAdmin, {
     next();
   };
   let diagnostic;
+  const editorialPath = "/api/admin/auto-apply-supply/editorial";
+  app.get(editorialPath, requireAdmin, ready, async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const [plan, report] = await Promise.all([prepareEditorial(), editorialReport()]);
+      res.json({ counts: plan.counts, token: plan.token, planned: plan.planned.length,
+        provenance: supplyProvenance(plan.canonical.filter((row) => row.sourceOpportunityId)), ...report });
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "auto_apply_editorial_preview_failed",
+        code: /^EDITORIAL_[A-Z_]+$/.test(error.message) ? error.message : "INTERNAL" }));
+      res.status(503).json({ error: "EDITORIAL_PREVIEW_UNAVAILABLE" });
+    }
+  });
+  const runEditorial = (apply) => async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    let lock;
+    try {
+      if (pilotUserIds(env).length) return res.status(409).json({ error: "BOOTSTRAP_REQUIRES_EMPTY_PILOT" });
+      const now = new Date();
+      lock = await reports.acquire("bootstrap", now);
+      if (!lock) return res.status(409).json({ error: "SUPPLY_RUN_ACTIVE" });
+      const payload = await apply(req, now, () => reports.current(lock, new Date()));
+      await reports.finish(lock, payload ? "completed" : "interrupted", payload?.changes || {}, new Date());
+      if (!payload) return res.status(409).json({ error: "EDITORIAL_PREVIEW_STALE" });
+      res.json(payload);
+    } catch (error) {
+      if (lock) await reports.finish(lock, "failed", {}, new Date()).catch(() => {});
+      console.warn(JSON.stringify({ event: "auto_apply_editorial_import_failed",
+        code: /^EDITORIAL_[A-Z_]+$/.test(error.message) ? error.message : "INTERNAL" }));
+      res.status(503).json({ error: "EDITORIAL_IMPORT_FAILED" });
+    }
+  };
+  app.post(editorialPath, requireAdmin, shadowOnly, ready, runEditorial(async (req, now, current) => {
+    const plan = await prepareEditorial(now);
+    if (plan.token !== req.body?.token) return null;
+    const changes = await importEditorial(plan, { now, current });
+    return { changes, counts: plan.counts, ...await editorialReport() };
+  }));
+  app.post(editorialPath + "/:id/approve-email", requireAdmin, shadowOnly, ready, runEditorial(async (req, now, current) => {
+    if (!(await current())) return null;
+    return (await approveEditorialEmail(req.params.id, req.body || {}, now)) ? { approved: true } : null;
+  }));
+
   const bootstrapPath = "/api/admin/auto-apply-supply/bootstrap";
   app.get(bootstrapPath, requireAdmin, ready, async (_req, res) => {
     res.set("Cache-Control", "no-store");

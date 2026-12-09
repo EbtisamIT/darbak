@@ -215,4 +215,4 @@ function classifyByPolicy(record, ai, now = new Date()) {
     emailExplicitlySupported: outcome.status === "VERIFIED" && record.channelType === "EMAIL" };
 }
 
-module.exports = { classifyByPolicy, evidenceFields };
+module.exports = { classifyByPolicy, evidenceFields, trainingEmailEvidence };

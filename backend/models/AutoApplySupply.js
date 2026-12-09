@@ -19,6 +19,15 @@ const observation = {
   companyId: { type: mongoose.Schema.Types.ObjectId, ref: "companies", default: null },
   companyLogo: String,
   opportunityId: String,
+  sourceOpportunityId: mongoose.Schema.Types.ObjectId,
+  sourceCampaignId: String,
+  verificationProvenance: { type: String, enum: ["OFFICIAL_EVIDENCE", "DARBAK_EDITORIAL", "COMPANY_CONFIRMED", "AUTOMATED_DISCOVERY", "LEGACY_IMPORT"] },
+  verificationSource: String,
+  verifiedBy: String,
+  verifiedAt: Date,
+  companyConfirmation: {
+    source: String, confirmedAt: Date, companyId: String, campaignId: String, orderId: String,
+  },
   opportunityTitle: String,
   opportunityType: String,
   trainingType: String,
@@ -103,6 +112,7 @@ const schema = new mongoose.Schema({
 });
 
 schema.index({ verificationStatus: 1, isActive: 1, nextVerificationAttemptAt: 1, lastVerificationAttemptAt: 1, _id: 1 });
+schema.index({ sourceOpportunityId: 1, channelType: 1 });
 schema.index({ dedupeKey: 1 }, { unique: true });
 schema.index({ verificationStatus: 1, isActive: 1, channelType: 1, expiresAt: 1, deadline: 1 });
 schema.index({ collectorSource: 1, isActive: 1, lastCheckedAt: 1, _id: 1 });

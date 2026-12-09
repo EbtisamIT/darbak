@@ -134,7 +134,7 @@ async function prepareSupplyBootstrap(now = new Date()) {
   const byId = new Map(linked.map((row) => [String(row._id), row]));
   const planned = channels.map((channel) => ({ channel, ...revalidateLegacy(channel, byId.get(String(channel.activeOpportunityId)), now) }));
   const rechecks = canonical.filter((row) => row.isActive && ["LIKELY", "NEEDS_REVIEW"].includes(row.verificationStatus) &&
-    row.collectorSource !== "legacy-verified-import" && row.bootstrapReview?.contentHash !== row.contentHash)
+    !row.sourceOpportunityId && row.collectorSource !== "legacy-verified-import" && row.bootstrapReview?.contentHash !== row.contentHash)
     .map((row) => ({ row, decision: storedPolicy(row, now) }));
   const targeted = channels.filter((row) => (row.allMajors || row.majors?.length) &&
     (row.allSaudi || row.cities?.length || row.remote)).length;
@@ -194,8 +194,12 @@ function supplyProvenance(canonical) {
     company: row.companyName, title: row.opportunityTitle, channelType: row.channelType,
     verificationStatus: row.verificationStatus, source: row.sourceUrl,
     evidence: row.evidenceText?.slice(0, 350), lastCheckedAt: row.lastCheckedAt,
+    sourceOpportunityId: row.sourceOpportunityId,
+    verificationProvenance: row.verificationProvenance || (row.legacyImports?.length || row.collectorSource === "legacy-verified-import"
+      ? "LEGACY_IMPORT" : row.verificationStatus === "VERIFIED" &&
+        ["OFFICIAL_EMPLOYER", "OFFICIAL_ATS"].includes(row.sourceRole) ? "OFFICIAL_EVIDENCE" : "AUTOMATED_DISCOVERY"),
     imported: row.collectorSource === "legacy-verified-import" || row.legacyImports?.length > 0,
-    discovery: row.collectorSource !== "legacy-verified-import",
+    discovery: !row.sourceOpportunityId && row.collectorSource !== "legacy-verified-import",
   }));
 }
 
@@ -217,8 +221,8 @@ async function supplyBootstrapInventory(now = new Date()) {
     byCity: by(targets.flatMap((row) => row.channel.cities || [])),
     byField: by(targets.flatMap((row) => row.channel.preferredFields || [])),
     preview: { profile: previewProfile, total: matches.length,
-      samples: matches.slice(0, 10).map(({ company, title, channelType, eligibility, reasons, blockers }) =>
-        ({ company, title, channelType, eligibility, reasons, blockers })) },
+      samples: matches.slice(0, 10).map(({ company, title, channelType, cities, eligibility, reasons, blockers }) =>
+        ({ company, title, channelType, cities, eligibility, reasons, blockers })) },
   };
 }
 

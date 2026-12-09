@@ -91,7 +91,18 @@ function normalizeObservation(input) {
   }
 
   const content = {
-    companyName, companyId, companyLogo: webUrl(input.companyLogo), opportunityId, opportunityTitle,
+    companyName, companyId,
+    ...(input.sourceOpportunityId ? { sourceOpportunityId: String(input.sourceOpportunityId) } : {}),
+    ...(input.companyConfirmation ? { companyConfirmation: {
+      source: string(input.companyConfirmation.source), confirmedAt: optionalDate(input.companyConfirmation.confirmedAt),
+      companyId: string(input.companyConfirmation.companyId), campaignId: string(input.companyConfirmation.campaignId),
+      orderId: string(input.companyConfirmation.orderId),
+    } } : {}),
+    ...(input.verificationProvenance ? { verificationProvenance: string(input.verificationProvenance) } : {}),
+    ...(input.verificationSource ? { verificationSource: string(input.verificationSource) } : {}),
+    ...(input.verifiedBy ? { verifiedBy: string(input.verifiedBy), verifiedAt: optionalDate(input.verifiedAt) } : {}),
+    ...(input.sourceCampaignId ? { sourceCampaignId: string(input.sourceCampaignId) } : {}),
+    companyLogo: webUrl(input.companyLogo), opportunityId, opportunityTitle,
     opportunityType: string(input.opportunityType), trainingType: string(input.trainingType),
     channelType, destinationEmail, applicationUrl,
     majors: list(input.majors), fields: list(input.fields), cities: list(input.cities),
@@ -156,7 +167,7 @@ function resolveObservation(input, normalized, previous, now) {
 // Reconcile only the selected record and keep its identity and evidence history.
 async function refreshSupplyEvidence(previous, input, { model = Supply, now = new Date(), skipUnchanged = true,
   terminalDecision } = {}) {
-  if (!previous?._id || !["LIKELY", "NEEDS_REVIEW"].includes(previous.verificationStatus)) return { action: "skipped", record: previous };
+  if (!previous?._id || previous.sourceOpportunityId || !["LIKELY", "NEEDS_REVIEW"].includes(previous.verificationStatus)) return { action: "skipped", record: previous };
   if (terminalDecision && !["REJECTED", "EXPIRED"].includes(terminalDecision.status)) {
     throw new Error("Invalid terminal verification decision");
   }
@@ -202,15 +213,19 @@ async function restoreCanaryEmployer(previous, employer, { model = Supply, now =
 }
 
 async function ingestSupply(input, { model = Supply, now = new Date(), createIfMissing = true, preserveExisting = false,
-  preserveStrongEvidence = false, legacyImport, existingDedupeKey } = {}) {
+  preserveStrongEvidence = false, legacyImport, existingDedupeKey, expectedContentHash } = {}) {
   const normalized = normalizeObservation(input);
   const dedupeKey = existingDedupeKey || normalized.dedupeKey;
   const firstSeenAt = legacyImport?.firstSeenAt ? optionalDate(legacyImport.firstSeenAt) : now;
   if (model === Supply) await Supply.init();
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const previous = await model.findOne({ dedupeKey }).lean();
+    if (expectedContentHash && previous?.contentHash !== expectedContentHash) return { action: "conflict", record: null };
     if (!previous && (!createIfMissing || existingDedupeKey)) return { action: "limited", record: null };
-    const keepExisting = previous && (preserveExisting || (preserveStrongEvidence &&
+    const keepExisting = previous && (preserveExisting ||
+      (previous.sourceOpportunityId && !input.sourceOpportunityId) ||
+      (previous.verificationProvenance === "COMPANY_CONFIRMED" && input.verificationProvenance !== "COMPANY_CONFIRMED") ||
+      (preserveStrongEvidence &&
       (previous.verificationStatus === "VERIFIED" || (previous.destinationSource && !input.destinationSource))));
     if (keepExisting) {
       if (!legacyImport) return { action: "duplicate", record: previous };
