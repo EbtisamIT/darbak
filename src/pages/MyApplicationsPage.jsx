@@ -9,6 +9,7 @@ import { isCompanyApplication, applicationStatus, statusLabel,
   formatApplicationDate, nextStep, opportunityPath, monthlySummary, applicationGroup,
   actionForApplication, needsFollowUpReminder, followUpMessage, appliedThisMonth } from "../utils/applicationTracker";
 import "./MyApplicationsPage.css";
+import AutoApplyPromo from "../components/autoApplyMarketing/AutoApplyPromo";
 
 function ApplicationDialog({ title, onClose, children }) {
   const panel = useRef(null);
@@ -174,6 +175,7 @@ export default function MyApplicationsPage() {
       <p>تابع طلباتك، آخر تحديث لكل فرصة، والخطوة المطلوبة منك.</p>
       {!loading && !requiresLogin && !error && <button className="application-add-link" type="button" onClick={() => openDialog("manual")}><FiPlus /> أضف فرصة خارج دربك</button>}
     </header>
+    <AutoApplyPromo placement="my_applications" />
     {loading ? <section className="my-applications-empty">جار تحميل التقديمات...</section> : requiresLogin ?
       <section className="my-applications-empty"><h2>تسجيل الدخول لعرض تقديماتك</h2><button onClick={() => window.dispatchEvent(new CustomEvent(PREMIUM_ACCESS_EVENT, { detail: { loginOnly: true, feature: "student_applications", title: "تسجيل الدخول لعرض تقديماتي" } }))}>تسجيل الدخول</button></section> : error ?
       <section className="my-applications-empty"><p role="alert">{error}</p><button onClick={fetchApplications}>إعادة المحاولة</button></section> : <>

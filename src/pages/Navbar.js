@@ -10,6 +10,7 @@ import {
 import { trackEvent } from "../utils/analytics";
 import { setResumeDiscoveryAttribution, trackResumeDiscovery } from "../utils/resumeDiscovery";
 import logo from "./logo.png";
+import "../components/autoApplyMarketing/AutoApplyMarketing.css";
 import AddExperienceModal from "./AddExperienceModal";
 import {
   FiActivity,
@@ -458,6 +459,10 @@ const Navbar = ({ theme = "dark", setTheme }) => {
             <FiCompass aria-hidden="true" /> <span>وين أتدرب؟</span>
           </Link>
 
+          <Link to="/auto-apply?from=navbar" className="navbar-primary-link" style={{ ...linkStyle("/auto-apply"), color: "var(--app-brand)", fontWeight: "bold" }} onClick={() => trackEvent("auto_apply_promo_click", { metadata: { placement: "navbar" } })}>
+            <span aria-hidden="true">✦</span> <span>سلّمها لدربك</span> <span className="aa-new-badge">جديد</span>
+          </Link>
+
           <Link to={resumeNavTarget} className="navbar-primary-link" style={linkStyle(resumeNavTarget)} onClick={() => { if (!hasResumeAccess) setResumeDiscoveryAttribution({ source: "navbar", pageContext: location.pathname }); trackResumeDiscovery("resume_discovery_clicked", { source: "navbar", pageContext: location.pathname, userState: hasResumeAccess ? "resume_subscriber" : "non_subscriber" }); }}>
             <FiFileText aria-hidden="true" /> <span>{hasResumeAccess ? "سيرتي" : "سيرتي بدربك"}</span>
           </Link>
@@ -540,6 +545,7 @@ const Navbar = ({ theme = "dark", setTheme }) => {
               <div className="navbar-mobile-primary-links">
                 <Link to="/" style={floatingLinkStyle("/")}><FiHome aria-hidden="true" /><span>الرئيسية</span></Link>
                 <Link to="/where-to-train" style={floatingLinkStyle("/where-to-train")}><FiCompass aria-hidden="true" /><span>وين أتدرب؟</span></Link>
+                <Link to="/auto-apply?from=navbar" style={{ ...floatingLinkStyle("/auto-apply"), color: "var(--app-brand)", fontWeight: "bold" }} onClick={() => trackEvent("auto_apply_promo_click", { metadata: { placement: "navbar" } })}><span aria-hidden="true">✦</span><span style={{ flex: 1 }}>سلّمها لدربك</span><span className="aa-new-badge">جديد</span></Link>
                 <Link to={resumeNavTarget} style={floatingLinkStyle(resumeNavTarget)} onClick={() => { if (!hasResumeAccess) setResumeDiscoveryAttribution({ source: "navbar", pageContext: location.pathname }); trackResumeDiscovery("resume_discovery_clicked", { source: "navbar", pageContext: location.pathname, userState: hasResumeAccess ? "resume_subscriber" : "non_subscriber" }); }}><FiFileText aria-hidden="true" /><span>{hasResumeAccess ? "سيرتي" : "سيرتي بدربك"}</span></Link>
                 <Link to="/experiences" style={floatingLinkStyle("/experiences")}><FiClipboard aria-hidden="true" /><span>تجارب الطلاب</span></Link>
               </div>

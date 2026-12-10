@@ -7818,6 +7818,19 @@ app.use(
   require("./services/autoApplyPilotAdminRoutes"),
 );
 
+// Public «سلّمها لدربك» interest list. Separate path from /api/auto-apply so it
+// never passes the pilot gate and never touches Gmail or sending.
+const autoApplyEarlyAccessRoutes = require("./services/autoApplyEarlyAccessRoutes");
+app.use("/api/early-access/auto-apply", autoApplyEarlyAccessRoutes.createPublicEarlyAccessRouter({
+  resolveAccount: (req) => findRewardAccount({
+    rawContact: req.get("x-darbak-contact"), rawCode: req.get("x-darbak-access-code"),
+    User, normalizeContact: normalizeSubscriberContact, normalizeCode: normalizeAccessCode,
+    validContact: isValidSubscriberContact, validCode: isValidAccessCode,
+    hashCode: hashAccessCode,
+  }),
+}));
+app.use("/api/admin/auto-apply-early-access", requireAdmin, autoApplyEarlyAccessRoutes.createAdminEarlyAccessRouter());
+
 app.get("/api/rewards/resume/me", requireExperienceRewardUser, async (req, res) => {
   try {
     const reward = await findOwnedReward({ userId: req.experienceRewardUser._id, Reward: ExperienceResumeReward });

@@ -32,6 +32,7 @@ import { dismissJourneyGoal, saveJourneyGoal, shouldShowJourneyGoal } from "../u
 import JourneyGoalSheet from "./JourneyGoalSheet";
 import { canShowExperienceReward } from "../utils/experienceRewardRollout";
 import "./ExperienceJourney.css";
+import AutoApplyPromo from "../components/autoApplyMarketing/AutoApplyPromo";
 
 const popularMajors = ["علوم الحاسب", "نظم المعلومات", "هندسة البرمجيات", "الأمن السيبراني", "إدارة الأعمال", "المحاسبة", "المالية", "التسويق", "الموارد البشرية", "الهندسة الصناعية"];
 const popularCities = ["الرياض", "جدة", "الدمام", "الخبر", "مكة المكرمة", "المدينة المنورة"];
@@ -506,6 +507,8 @@ const HomePage = () => {
           {todayItems.map((item) => <Link key={`${item.type}-${item.title}`} to={item.to} className="home-today-card"><span>{item.type}</span><strong>{item.title}</strong><small>{item.description}</small><b>افتح <FiArrowLeft /></b></Link>)}
         </div>
       </section>}
+
+      <AutoApplyPromo placement="homepage" variant="feature" />
 
       <section className="home-story-section">
         <div className="home-story-grid">

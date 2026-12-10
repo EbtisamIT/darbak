@@ -1,6 +1,7 @@
 import OpportunityAdvertisingImpression from "../components/OpportunityAdvertisingImpression";
 import { advertisementLabel } from "../utils/companyAdvertising";
 import OpportunityDetailSections, { OpportunityMajors } from "../components/OpportunityDetailSections";
+import AutoApplyPromo from "../components/autoApplyMarketing/AutoApplyPromo";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Link,
@@ -3911,6 +3912,7 @@ export default function TrainingFinderPage() {
               textAlign: "right",
             }}
           >
+            <AutoApplyPromo placement="where_to_train" />
             {hasPersonalizationContext && (
               <div className="training-selected-filters" aria-label="اختياراتك الحالية">
                 <span>
@@ -5418,6 +5420,8 @@ export default function TrainingFinderPage() {
                 </Link>
               )}
             </div>
+
+            <AutoApplyPromo placement="opportunity" variant="inline" />
 
             <div className="opportunity-detail-footer">
               <section className="opportunity-detail-resume-helper" aria-label="قبل ما تقدم">

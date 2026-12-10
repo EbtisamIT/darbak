@@ -129,3 +129,13 @@ test.each(["EXTERNAL_FORM", "COMPANY_PORTAL", "DARBAK_APPLICATION"])("%s uses a 
     }
   } finally { open.mockRestore(); }
 });
+
+test("a signed-in student outside the pilot sees the public page only, with no Gmail or sending", async () => {
+  const { MemoryRouter } = require("react-router-dom");
+  axios.get.mockImplementation(() => Promise.reject({ response: { status: 404 } }));
+  render(<MemoryRouter initialEntries={["/auto-apply"]}><AutoApplyPage /></MemoryRouter>);
+  expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("سلّمها لدربك");
+  expect(screen.getByRole("button", { name: "اطلب الوصول المبكر" })).toBeInTheDocument();
+  expect(screen.queryByText(/ربط Gmail/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/إرسال الطلب/)).not.toBeInTheDocument();
+});
