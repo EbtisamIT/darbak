@@ -12,8 +12,9 @@ import AutoApplyLanding from "../components/autoApplyMarketing/AutoApplyLanding"
 const blank = { educationLevel: "", major: "", customMajor: "", preferredFields: [], customField: "",
   preferredCities: [], allowRemote: false, trainingTypes: [], trainingStartDate: "", trainingDuration: "",
   excludedCompanyIds: [], resumeSource: "", resumeSnapshotId: "", mode: "review_first", paused: false };
+const recommendationBatchSize = 10;
 const recommendationGroups = [
-  ["eligible", "مناسب لاختياراتك"],
+  ["eligible", "أفضل الفرص لك"],
   ["needs_review", "يحتاج مراجعتك"],
   ["not_eligible", "خيارات إضافية"],
 ];
@@ -74,6 +75,7 @@ export default function AutoApplyPage() {
   const headers = useMemo(() => headersFor({ contact, email, accessCode }), [contact, email, accessCode]);
   const [profile, setProfile] = useState(blank);
   const [matches, setMatches] = useState([]);
+  const [visibleRecommendations, setVisibleRecommendations] = useState(recommendationBatchSize);
   const [packages, setPackages] = useState([]);
   const [fieldOptions, setFieldOptions] = useState({});
   const [rewardResumeAvailable, setRewardResumeAvailable] = useState(false);
@@ -98,7 +100,7 @@ export default function AutoApplyPage() {
         axios.get(`${API_BASE_URL}/api/auto-apply/matches`, { headers }),
         axios.get(`${API_BASE_URL}/api/auto-apply/existing-resume`, { headers }),
       ]);
-      setProfile({ ...blank, ...(state.data.profile || {}), resumeSnapshotId: state.data.profile?.resumeSnapshotId || "",
+      setProfile({ ...blank, ...(state.data.profile || state.data.prefills || {}), resumeSnapshotId: state.data.profile?.resumeSnapshotId || "",
         trainingStartDate: state.data.profile?.trainingStartDate?.slice(0, 10) || "" });
       setPackages(state.data.packages || []);
       setFieldOptions(state.data.fields || {});
@@ -138,6 +140,7 @@ export default function AutoApplyPage() {
   }, "حفظنا سيرتك الأساسية للتقديمات الجديدة.");
   const saveProfile = () => run(async () => {
     await axios.put(`${API_BASE_URL}/api/auto-apply/profile`, profile, { headers });
+    setVisibleRecommendations(recommendationBatchSize);
   }, "حُفظت اختياراتك.");
   const openPackage = (item) => {
     setSelectedPackage(item);
@@ -224,6 +227,7 @@ export default function AutoApplyPage() {
   if (!authenticated || accessDenied) return <AutoApplyLanding />;
   if (loading) return <main className="auto-apply-page" dir="rtl"><p>جارِ التحميل…</p></main>;
   const possibleFields = [...new Set([...(fieldOptions[profile.major] || []), ...(fieldOptions[profile.customMajor] || []), "أخرى"])];
+  const visibleMatches = recommendationGroups.flatMap(([tier]) => matches.filter((item) => item.eligibility === tier)).slice(0, visibleRecommendations);
   const packageCount = (status) => packages.filter((item) => item.status === status).length;
   return <main className="auto-apply-page" dir="rtl">
     <section className="auto-apply-hero"><span className="auto-apply-eyebrow">Pilot مغلق · المراجعة قبل كل إرسال</span>
@@ -273,7 +277,7 @@ export default function AutoApplyPage() {
         {matches.length === 0 && <><p>ما لقينا فرصًا موثقة تناسب اختياراتك حاليًا.</p>
           <p>دربك يبحث باستمرار عن فرص جديدة، وبتظهر لك هنا عند توفر فرصة مناسبة.</p></>}
         {recommendationGroups.map(([tier, label]) => {
-          const group = matches.filter((item) => item.eligibility === tier);
+          const group = visibleMatches.filter((item) => item.eligibility === tier);
           if (!group.length) return null;
           return <div key={tier}><h3>{label}</h3><div className="auto-apply-match-list">{group.map((item) =>
             <article key={item.targetKey}>
@@ -287,6 +291,8 @@ export default function AutoApplyPage() {
                 onClick={() => reviewMatch(item)}>راجع التقديم</button>
             </article>)}</div></div>;
         })}
+        {visibleRecommendations < matches.length && <button className="secondary" type="button"
+          onClick={() => setVisibleRecommendations((count) => count + recommendationBatchSize)}>عرض المزيد</button>}
       </section></div></div>
     <section className="auto-apply-panel auto-apply-dashboard"><h2>لوحة التقديم</h2>
       <div className="auto-apply-stats">{[["فرص مناسبة", matches.filter((item) => item.eligibility === "eligible").length], ["جاهزة للمراجعة", packageCount("ready_for_review")],

@@ -2,6 +2,7 @@ const crypto = require("node:crypto");
 const express = require("express");
 const mongoose = require("mongoose");
 const Profile = require("../models/AutoApplyProfile");
+const { resolveSavedMajorCity } = require("./studentProfileFacts");
 const Resume = require("../models/AutoApplyResume");
 const Package = require("../models/AutoApplyPackage");
 const Channel = require("../models/AutoApplyEmailChannel");
@@ -75,7 +76,9 @@ router.get("/me", async (req, res) => {
       [status, safePackages.filter((item) => item.status === status).length]));
     const testMode = { enabled: false, recipient: "" };
     const limits = pilotLimits();
-    res.json({ profile, packages: safePackages, counts, dryRun: dryRun(), fields: FIELD_OPTIONS,
+    const saved = profile ? null : resolveSavedMajorCity({ user: req.autoApplyUser });
+    const prefills = saved && { major: saved.major, preferredCities: [saved.city].filter(Boolean) };
+    res.json({ profile, prefills, packages: safePackages, counts, dryRun: dryRun(), fields: FIELD_OPTIONS,
       otherFields: COMMON_FIELDS, emailIdentity: safeAccount(emailAccount), testMode,
       pilot: { enabled: true, realSendEnabled: process.env.AUTO_APPLY_REAL_SEND_ENABLED === "true",
         firstSendConfirmed: Boolean(profile?.realSendConsentAt), limits } });

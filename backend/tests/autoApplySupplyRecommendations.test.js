@@ -32,6 +32,9 @@ async function main() {
   assert(!isPilotUser(opportunityId, env));
   assert.equal(matchSupply(row, profile).eligibility, "eligible");
   assert.equal(matchSupply({ ...row, cities: [] }, profile).eligibility, "needs_review");
+  const cityOnly = matchSupply({ ...row, majors: [], fields: [] }, profile);
+  assert.equal(cityOnly.eligibility, "needs_review");
+  assert.deepEqual(cityOnly.reasons, ["مدينة التدريب ضمن مدنك المختارة"]);
   assert.equal(matchSupply({ ...row, fields: [] }, profile).matchedFields.length, 0);
   assert.equal(matchSupply({ ...row, fields: [] }, profile).eligibility, "needs_review");
   assert.equal(matchSupply({ ...row, cities: ["Jeddah"] }, profile).eligibility, "not_eligible");
@@ -72,9 +75,13 @@ async function main() {
   Package.find = () => lookup(packages);
   Campaign.find = () => lookup([{ _id: "campaign-qa", slug: "qa", organizationName: row.companyName }]);
   const user = { _id: userId };
-  assert.deepEqual((await discoverSupply(user, profile)).map((item) => item.channelType), ["DARBAK_APPLICATION"]);
+  const audit = { eligibleSupply: 0, hiddenDuplicates: 0, alreadyApplied: 0 };
+  assert.deepEqual((await discoverSupply(user, profile, audit)).map((item) => item.channelType), ["DARBAK_APPLICATION"]);
+  assert.deepEqual(audit, { eligibleSupply: 3, hiddenDuplicates: 2, alreadyApplied: 0 });
   submitted = [{ campaignId: "campaign-qa", organizationName: row.companyName, opportunityTitle: row.opportunityTitle }];
-  assert.deepEqual(await discoverSupply(user, profile), []);
+  const appliedAudit = { eligibleSupply: 0, hiddenDuplicates: 0, alreadyApplied: 0 };
+  assert.deepEqual(await discoverSupply(user, profile, appliedAudit), []);
+  assert.equal(appliedAudit.alreadyApplied, 3);
   submitted = [];
   tracked = [{ opportunityId, companyName: row.companyName, roleTitle: row.opportunityTitle }];
   assert.deepEqual(await discoverSupply(user, profile), []);

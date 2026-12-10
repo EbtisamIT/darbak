@@ -101,7 +101,7 @@ async function eligibleRecord(id, contentHash, classificationHash) {
   return row ? (await currentEditorialSupply([row], new Date()))[0] || null : null;
 }
 
-async function discoverSupply(user, profile) {
+async function discoverSupply(user, profile, audit) {
   const now = new Date();
   const userId = user._id;
   const normalizedEmail = normalizeEmail(user.email || user.contact || user.normalizedContact);
@@ -112,17 +112,19 @@ async function discoverSupply(user, profile) {
     Send.find({ userId, isTest: false, status: "accepted" }).select("opportunityId channelId packageId").lean(),
   ]);
   const inactivePackages = await Package.find({ userId, $or: [{ status: "skipped" }, { _id: { $in: sends.map((item) => item.packageId) } }] }).select("targetKey").lean();
-  return previewSupplyForProfile(profile, { tracked, applications, sends, inactivePackages }, now);
+  return previewSupplyForProfile(profile, { tracked, applications, sends, inactivePackages, audit }, now);
 }
 
-async function previewSupplyForProfile(profile, { tracked = [], applications = [], sends = [], inactivePackages = [] } = {}, now = new Date()) {
+async function previewSupplyForProfile(profile, { tracked = [], applications = [], sends = [], inactivePackages = [], audit } = {}, now = new Date()) {
   const seenIds = new Set([...tracked, ...applications, ...sends].map((item) => stringId(item.opportunityId)).filter(Boolean));
   const seenSupplyIds = new Set(sends.map((item) => stringId(item.channelId)));
-  const seenKeys = new Set([
+  const sentPackageIds = new Set(sends.map((item) => stringId(item.packageId)).filter(Boolean));
+  const appliedKeys = new Set([
     ...tracked.map((item) => item.autoApplySupplyKey || `supply:${normalizeCompanyComparable(item.companyName)}:${normalizeTitle(item.roleTitle)}`),
     ...applications.map((item) => `supply:${normalizeCompanyComparable(item.organizationName)}:${normalizeTitle(item.opportunityTitle)}`),
-    ...inactivePackages.map((item) => item.targetKey),
+    ...inactivePackages.filter((item) => sentPackageIds.has(stringId(item._id))).map((item) => item.targetKey),
   ]);
+  const skippedKeys = new Set(inactivePackages.map((item) => item.targetKey));
   const appliedCampaigns = new Set(applications.map((item) => stringId(item.campaignId)));
   const matches = [];
   let afterId;
@@ -131,6 +133,7 @@ async function previewSupplyForProfile(profile, { tracked = [], applications = [
     if (!page.length) break;
     afterId = page[page.length - 1]._id;
     const current = await currentEditorialSupply(page, now);
+    if (audit) audit.eligibleSupply += current.length;
     const nativeTargets = current.filter((row) => row.channelType === "DARBAK_APPLICATION")
       .map((row) => supplyTarget(row, now)).filter(Boolean);
     const slugs = nativeTargets.map((target) => target.slug).filter(Boolean);
@@ -148,20 +151,30 @@ async function previewSupplyForProfile(profile, { tracked = [], applications = [
     const byId = new Map(campaigns.map((item) => [String(item._id), item]));
     for (const row of current) {
       const match = matchSupply(row, profile, now);
-      if (!match || seenKeys.has(match.targetKey) || seenIds.has(stringId(match.opportunityId)) ||
-        seenSupplyIds.has(match.supplyId)) continue;
+      if (!match) continue;
+      if (appliedKeys.has(match.targetKey) || seenIds.has(stringId(match.opportunityId)) || seenSupplyIds.has(match.supplyId)) {
+        if (audit) audit.alreadyApplied += 1;
+        continue;
+      }
+      if (skippedKeys.has(match.targetKey)) continue;
       if (row.channelType === "DARBAK_APPLICATION") {
         const { slug, nativeId } = supplyTarget(row, now);
         const campaign = slug ? bySlug.get(slug) : byId.get(String(opportunityCampaigns.get(nativeId)));
-        if (!campaign || appliedCampaigns.has(String(campaign._id)) ||
+        if (!campaign ||
           (row.companyId && campaign.companyId ? String(row.companyId) !== String(campaign.companyId) :
             normalizeCompanyComparable(match.company) !== normalizeCompanyComparable(campaign.organizationName))) continue;
+        if (appliedCampaigns.has(String(campaign._id))) {
+          if (audit) audit.alreadyApplied += 1;
+          continue;
+        }
       }
       matches.push(match);
     }
     if (page.length < 100) break;
   }
-  return dedupeMatches(matches);
+  const uniqueMatches = dedupeMatches(matches);
+  if (audit) audit.hiddenDuplicates = matches.length - uniqueMatches.length;
+  return uniqueMatches;
 }
 
 function dedupeMatches(matches) {

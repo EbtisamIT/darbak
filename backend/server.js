@@ -7807,15 +7807,15 @@ app.use(
   require("./services/autoApplyV1Routes"),
 );
 app.use(
+  "/api/admin/auto-apply/pilot-monitor",
+  requireAdmin,
+  require("./services/autoApplyPilotAdminRoutes"),
+);
+app.use(
   "/api/admin/auto-apply",
   requireAdmin,
   requireAutoApplyOAuthUser,
   require("./services/autoApplyGmailProductionSmokeRoutes").createProductionSmokeRouter(),
-);
-app.use(
-  "/api/admin/auto-apply/pilot-monitor",
-  requireAdmin,
-  require("./services/autoApplyPilotAdminRoutes"),
 );
 
 // Public «سلّمها لدربك» interest list. Separate path from /api/auto-apply so it

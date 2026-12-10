@@ -84,7 +84,7 @@ test("shows setup, verified match reasons, a base CV, and a review-first draft w
   expect(await screen.findByText(/الإرسال الحقيقي متوقف حاليًا/)).toBeInTheDocument();
   expect(screen.getByText("مجالات التدريب التي تهمك")).toBeInTheDocument();
   expect(screen.getByText(/السيرة المختارة: PDF مرفوع/)).toBeInTheDocument();
-  expect(screen.getByText("مناسب لاختياراتك")).toBeInTheDocument();
+  expect(screen.getByText("أفضل الفرص لك")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "مراجعة الرسالة" }));
   expect(screen.getByRole("dialog", { name: "مراجعة طلب التقديم" })).toBeInTheDocument();
   expect(screen.getByDisplayValue("رسالة خاصة للجهة")).toBeInTheDocument();
@@ -138,4 +138,22 @@ test("a signed-in student outside the pilot sees the public page only, with no G
   expect(screen.getByRole("button", { name: "اطلب الوصول المبكر" })).toBeInTheDocument();
   expect(screen.queryByText(/ربط Gmail/)).not.toBeInTheDocument();
   expect(screen.queryByText(/إرسال الطلب/)).not.toBeInTheDocument();
+});
+
+
+test("shows at most ten recommendations initially and expands without losing any tier", async () => {
+  const original = axios.get.getMockImplementation();
+  const candidates = Array.from({ length: 21 }, (_, i) => ({ ...match, targetKey: `target-${i}`,
+    company: `شركة مرشحة ${i + 1}`, eligibility: i < 3 ? "eligible" : i < 13 ? "needs_review" : "not_eligible" }));
+  axios.get.mockImplementation((url, ...args) => url.endsWith("/matches")
+    ? Promise.resolve({ data: { matches: [...candidates].reverse() } }) : original(url, ...args));
+  render(<AutoApplyPage />);
+  expect(await screen.findByText("أفضل الفرص لك")).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "راجع التقديم" })).toHaveLength(10);
+  expect(screen.queryByRole("heading", { name: "خيارات إضافية" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "عرض المزيد" }));
+  expect(screen.getAllByRole("button", { name: "راجع التقديم" })).toHaveLength(20);
+  fireEvent.click(screen.getByRole("button", { name: "عرض المزيد" }));
+  expect(screen.getAllByRole("button", { name: "راجع التقديم" })).toHaveLength(21);
+  expect(screen.queryByRole("button", { name: "عرض المزيد" })).not.toBeInTheDocument();
 });
