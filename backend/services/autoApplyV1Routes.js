@@ -24,6 +24,10 @@ const { upsertAcceptedTracker, acceptProviderAndTrack } = require("./autoApplyPo
 const { assertRealSendEnabled, pilotLimits } = require("./autoApplyPilot");
 const { documentsSatisfied, assertReviewApproved, reserveSendSlot,
   releaseSendSlot } = require("./autoApplyPilotSend");
+const ScheduledSend = require("../models/AutoApplyScheduledSend");
+const Purchase = require("../models/AutoApplyPurchase");
+const { scheduleConfig, nextSendSlot, companyAlreadyApplied, riyadhWeekKey, formatRiyadh } = require("./autoApplySchedule");
+const { creditBalance, publicPlans } = require("./autoApplyPlans");
 
 const router = express.Router();
 const dryRun = () => process.env.AUTO_APPLY_DRY_RUN !== "false";
@@ -75,10 +79,17 @@ router.get("/me", async (req, res) => {
       [status, safePackages.filter((item) => item.status === status).length]));
     const testMode = { enabled: false, recipient: "" };
     const limits = pilotLimits();
+    const [credits, schedules, foundersSold] = await Promise.all([
+      studentBalance(req.autoApplyUser._id),
+      ScheduledSend.find({ userId: req.autoApplyUser._id, status: { $in: ["scheduled", "sending", "failed"] } })
+        .sort({ scheduledFor: 1 }).lean(),
+      Purchase.countDocuments({ planId: "founders", status: "paid" }),
+    ]);
     res.json({ profile, packages: safePackages, counts, dryRun: dryRun(), fields: FIELD_OPTIONS,
       otherFields: COMMON_FIELDS, emailIdentity: safeAccount(emailAccount), testMode,
       pilot: { enabled: true, realSendEnabled: process.env.AUTO_APPLY_REAL_SEND_ENABLED === "true",
-        firstSendConfirmed: Boolean(profile?.realSendConsentAt), limits } });
+        firstSendConfirmed: Boolean(profile?.realSendConsentAt), limits },
+      credits, schedules: schedules.map(serializeSchedule), billing: publicPlans({ foundersSold }) });
   } catch (error) { safeError(res, error); }
 });
 
@@ -281,47 +292,97 @@ router.post("/pilot/confirm-real-send", async (req, res) => {
   } catch (error) { safeError(res, error); }
 });
 
-router.post("/packages/:id/send", async (req, res) => {
+const SEND_ERROR_MESSAGES = {
+  AUTO_APPLY_REAL_SEND_DISABLED: "التقديم الحقيقي متوقف حاليًا.",
+  AUTO_APPLY_PILOT_NOT_ALLOWED: "هذه التجربة متاحة للمجموعة التجريبية فقط.",
+  AUTO_APPLY_REVIEW_NOT_APPROVED: "اعتمدي الرسالة أولًا قبل الإرسال.",
+  AUTO_APPLY_FIRST_SEND_CONFIRMATION_REQUIRED: "أكدي تنبيه الإرسال الحقيقي أولًا.",
+  AUTO_APPLY_CHANNEL_NOT_VERIFIED: "قناة التقديم غير مؤهلة للإرسال.",
+  AUTO_APPLY_REQUIRED_DOCUMENT_MISSING: "أضيفي المستند المطلوب قبل الإرسال.",
+  AUTO_APPLY_PILOT_SEND_LIMIT_REACHED: "وصلتِ للحد التجريبي المسموح.",
+  AUTO_APPLY_NO_CREDITS: "انتهى رصيد التقديمات. اختاري باقة لمواصلة الإرسال.",
+  AUTO_APPLY_COMPANY_ALREADY_APPLIED: "قدّمتِ لهذه الجهة هذا الموسم.",
+  AUTO_APPLY_NO_SEND_SLOT: "ما لقينا وقت إرسال مناسب خلال الأسابيع الجاية.",
+  AUTO_APPLY_ALREADY_SENT: "تم إرسال هذا التقديم مسبقًا.",
+  AUTO_APPLY_GMAIL_NOT_CONNECTED: "اربط Gmail أولًا.",
+  AUTO_APPLY_PACKAGE_CHANGED: "تغيّرت تفاصيل الفرصة بعد مراجعتك. راجعيها مرة ثانية.",
+  GMAIL_NOT_CONNECTED: "اربط Gmail أولًا.",
+};
+const sendError = (code, status = 409) => Object.assign(new Error(code), { status });
+
+// Real sends (accepted or in flight) and scheduled holds for one student.
+async function studentUsage(userId, { excludePackageId = null } = {}) {
+  const exclude = excludePackageId ? String(excludePackageId) : "";
+  const [sends, holds] = await Promise.all([
+    AutoApplySend.find({ userId, isTest: false, status: { $in: ["accepted", "pending"] } })
+      .select("packageId acceptedAt createdAt").lean(),
+    ScheduledSend.find({ userId, status: { $in: ["scheduled", "sending"] } }).select("packageId scheduledFor").lean(),
+  ]);
+  return [
+    ...sends.filter((row) => String(row.packageId) !== exclude)
+      .map((row) => ({ at: row.acceptedAt || row.createdAt, state: "sent" })),
+    ...holds.filter((row) => String(row.packageId) !== exclude)
+      .map((row) => ({ at: row.scheduledFor, state: "held" })),
+  ];
+}
+
+async function studentBalance(userId, options = {}) {
+  const [purchases, usage] = await Promise.all([
+    Purchase.find({ userId, status: "paid" }).lean(),
+    studentUsage(userId, options),
+  ]);
+  return creditBalance({ purchases, usage });
+}
+
+// Every check before an application may leave the student's Gmail.
+// Shared by "send now" and the scheduler; it never sends.
+async function prepareApprovedSend({ user, packageId, review }) {
+  if (!validId(packageId)) throw sendError("NOT_FOUND", 404);
+  const limits = assertRealSendEnabled({ userId: user._id });
+  const item = await Package.findOne({ _id: packageId, userId: user._id });
+  if (!item) throw sendError("NOT_FOUND", 404);
+  if (!isCurrentReview(item, review)) throw sendError("AUTO_APPLY_PACKAGE_CHANGED");
+  const [target, asset, account, profile, documents] = await Promise.all([
+    packageTarget(item),
+    Resume.findOne({ _id: item.resumeSnapshotId, userId: user._id }).select("filename sha256 pdf").lean(),
+    ConnectedEmailAccount.findOne({ userId: user._id, provider: "gmail" }).select("+encryptedRefreshToken"),
+    Profile.findOne({ userId: user._id }).lean(),
+    AutoApplyDocument.find({ userId: user._id }).lean(),
+  ]);
+  if (!target?.channel) throw sendError("NOT_FOUND", 404);
+  const { channel, opportunity } = target;
+  if (item.supplyContentHash) {
+    const row = await eligibleRecord(item.channelId, item.supplyContentHash, item.supplyClassificationHash || null);
+    if (!row || target.requiredDocuments.some((document) => document !== "resume") ||
+      !profile || matchSupply(row, profile)?.eligibility !== "eligible") throw sendError("AUTO_APPLY_PACKAGE_CHANGED");
+    const matches = await discoverSupply(user, profile);
+    if (!matches.some((match) => match.supplyId === String(item.channelId))) throw sendError("AUTO_APPLY_PACKAGE_CHANGED");
+  }
+  const documentState = documentsSatisfied({ channel, resume: asset, documents });
+  assertReviewApproved({ item, channel, documentState, profile });
+  if (!account || account.status !== "connected") throw sendError("AUTO_APPLY_GMAIL_NOT_CONNECTED");
+  const accepted = await AutoApplySend.findOne({ userId: user._id, packageId: item._id, status: "accepted" }).lean();
+  if (accepted) throw sendError("AUTO_APPLY_ALREADY_SENT");
+  return { limits, item, channel, opportunity, asset, account };
+}
+
+async function sendApprovedPackage({ user, packageId, review, draftInput, fromScheduleId = null }) {
   let reservation = null;
   let quotaReservation = null;
   try {
-    if (!validId(req.params.id)) return res.sendStatus(404);
-    const limits = assertRealSendEnabled({ userId: req.autoApplyUser._id });
-    const item = await Package.findOne({ _id: req.params.id, userId: req.autoApplyUser._id });
-    if (!item) return res.sendStatus(404);
-    if (!isCurrentReview(item, req.body)) return res.sendStatus(409);
-    const [target, asset, account, profile, documents] = await Promise.all([
-      packageTarget(item),
-      Resume.findOne({ _id: item.resumeSnapshotId, userId: req.autoApplyUser._id }).select("filename sha256 pdf").lean(),
-      ConnectedEmailAccount.findOne({ userId: req.autoApplyUser._id, provider: "gmail" }).select("+encryptedRefreshToken"),
-      Profile.findOne({ userId: req.autoApplyUser._id }).lean(),
-      AutoApplyDocument.find({ userId: req.autoApplyUser._id }).lean(),
-    ]);
-    if (!target?.channel) return res.sendStatus(404);
-    const { channel, opportunity } = target;
-    if (item.supplyContentHash) {
-      const row = await eligibleRecord(item.channelId, item.supplyContentHash, item.supplyClassificationHash || null);
-      if (!row || target.requiredDocuments.some((document) => document !== "resume") ||
-        !profile || matchSupply(row, profile)?.eligibility !== "eligible") return res.sendStatus(409);
-      const matches = await discoverSupply(req.autoApplyUser, profile);
-      if (!matches.some((match) => match.supplyId === String(item.channelId))) return res.sendStatus(409);
-    }
-    const documentState = documentsSatisfied({ channel, resume: asset, documents });
-    assertReviewApproved({ item, channel, documentState, profile });
-    if (!account || account.status !== "connected") {
-      return res.status(409).json({ error: "اربط Gmail أولًا." });
-    }
-    const draft = applicationDraft(req.body);
+    const { limits, item, channel, opportunity, asset, account } = await prepareApprovedSend({ user, packageId, review });
+    // A scheduled item already holds its own credit; don't count it twice.
+    const balance = await studentBalance(user._id, { excludePackageId: fromScheduleId ? item._id : null });
+    if (balance.remaining <= 0) throw sendError("AUTO_APPLY_NO_CREDITS", 402);
+    const draft = applicationDraft(draftInput);
     const attachment = selectedResumeAttachment(asset);
-    const accepted = await AutoApplySend.findOne({ userId: req.autoApplyUser._id, packageId: item._id, status: "accepted" });
-    if (accepted) return res.status(409).json({ error: "تم إرسال هذا التقديم مسبقًا." });
     const hashes = {
       resumeSha256: attachment.sha256,
       subjectSha256: crypto.createHash("sha256").update(draft.subject).digest("hex"),
       bodySha256: crypto.createHash("sha256").update(draft.body).digest("hex"),
     };
     reservation = await AutoApplySend.findOneAndUpdate(
-      { userId: req.autoApplyUser._id, packageId: item._id, status: "failed" },
+      { userId: user._id, packageId: item._id, status: "failed" },
       { $set: { status: "pending", lastErrorCode: "", actualRecipient: channel.email,
         originalTargetEmail: channel.email, senderEmail: account.emailAddress,
         resumeSnapshotId: item.resumeSnapshotId, filename: attachment.filename, ...hashes },
@@ -329,14 +390,13 @@ router.post("/packages/:id/send", async (req, res) => {
       { new: true },
     );
     if (!reservation) {
-      reservation = await AutoApplySend.create({ userId: req.autoApplyUser._id, packageId: item._id,
+      reservation = await AutoApplySend.create({ userId: user._id, packageId: item._id,
         companyId: item.companyId, opportunityId: item.opportunityId, channelId: item.channelId,
         resumeSnapshotId: item.resumeSnapshotId, originalTargetEmail: channel.email,
         actualRecipient: channel.email, senderEmail: account.emailAddress,
         filename: attachment.filename, ...hashes, status: "pending", isTest: false });
     }
-    quotaReservation = await reserveSendSlot({ QuotaModel: AutoApplyPilotQuota,
-      userId: req.autoApplyUser._id, limits });
+    quotaReservation = await reserveSendSlot({ QuotaModel: AutoApplyPilotQuota, userId: user._id, limits });
     const result = await acceptProviderAndTrack({
       sendProvider: () => sendRealApplicationMessage({ account, recipient: channel.email,
         subject: draft.subject, body: draft.body, attachment,
@@ -344,39 +404,109 @@ router.post("/packages/:id/send", async (req, res) => {
       markAccepted: async ({ providerMessageId, acceptedAt }) => {
         reservation = await AutoApplySend.findByIdAndUpdate(reservation._id,
           { $set: { status: "accepted", providerMessageId, acceptedAt, lastErrorCode: "" } }, { new: true });
-        await Package.updateOne({ _id: item._id, userId: req.autoApplyUser._id }, { $set: { status: "sent" } });
+        await Package.updateOne({ _id: item._id, userId: user._id }, { $set: { status: "sent" } });
         return reservation;
       },
       createTracker: ({ send, acceptedAt }) => upsertAcceptedTracker({ Tracker,
-        user: req.autoApplyUser, item, channel, opportunity, send, now: acceptedAt, isTest: false }),
+        user, item, channel, opportunity, send, now: acceptedAt, isTest: false }),
     });
     if (item.supplyContentHash) recommendationMetric("successful_send");
-    res.status(201).json({ ok: true, providerMessageId: result.providerMessageId,
-      senderEmail: account.emailAddress, recipient: channel.email, sentAt: result.acceptedAt,
-      message: "تم التقديم ✓" });
+    return { providerMessageId: result.providerMessageId, senderEmail: account.emailAddress,
+      recipient: channel.email, sentAt: result.acceptedAt };
   } catch (error) {
     if (reservation?.status === "pending") {
       await AutoApplySend.updateOne({ _id: reservation._id, status: "pending" },
         { $set: { status: "failed", lastErrorCode: String(error.message || "GMAIL_SEND_FAILED").slice(0, 100) } }).catch(() => {});
-      await releaseSendSlot({ QuotaModel: AutoApplyPilotQuota,
-        userId: req.autoApplyUser._id, reservation: quotaReservation });
+      await releaseSendSlot({ QuotaModel: AutoApplyPilotQuota, userId: user._id, reservation: quotaReservation });
     }
-    if (error?.code === 11000) return res.status(409).json({ error: "الإرسال قيد التنفيذ أو اكتمل مسبقًا." });
-    const safe = {
-      AUTO_APPLY_REAL_SEND_DISABLED: "التقديم الحقيقي متوقف حاليًا.",
-      AUTO_APPLY_PILOT_NOT_ALLOWED: "هذه التجربة متاحة للمجموعة التجريبية فقط.",
-      AUTO_APPLY_REVIEW_NOT_APPROVED: "اعتمدي الرسالة أولًا قبل الإرسال.",
-      AUTO_APPLY_FIRST_SEND_CONFIRMATION_REQUIRED: "أكدي تنبيه الإرسال الحقيقي أولًا.",
-      AUTO_APPLY_CHANNEL_NOT_VERIFIED: "قناة التقديم غير مؤهلة للإرسال.",
-      AUTO_APPLY_REQUIRED_DOCUMENT_MISSING: "أضيفي المستند المطلوب قبل الإرسال.",
-      AUTO_APPLY_PILOT_SEND_LIMIT_REACHED: "وصلتِ للحد التجريبي المسموح.",
-      GMAIL_NOT_CONNECTED: "اربط Gmail أولًا.",
-    };
-    if (safe[error.message]) return res.status(error.status || 409).json({ error: safe[error.message] });
-    console.error("Auto Apply pilot send failed:", error.message, error.providerStatus || "");
-    return res.status(error.status || 502).json({ error: "تعذر إرسال الطلب حاليًا، ويمكن المحاولة لاحقًا." });
+    throw error;
   }
+}
+
+function respondSendError(res, error) {
+  if (error.message === "NOT_FOUND") return res.sendStatus(404);
+  if (error?.code === 11000) return res.status(409).json({ error: "الإرسال قيد التنفيذ أو اكتمل مسبقًا." });
+  if (SEND_ERROR_MESSAGES[error.message]) return res.status(error.status || 409).json({ error: SEND_ERROR_MESSAGES[error.message] });
+  console.error("Auto Apply send failed:", error.message, error.providerStatus || "");
+  return res.status(error.status || 502).json({ error: "تعذر إرسال الطلب حاليًا، ويمكن المحاولة لاحقًا." });
+}
+
+const reviewFrom = (body = {}) => ({
+  supplyContentHash: body.supplyContentHash || null,
+  supplyClassificationHash: body.supplyClassificationHash || null,
+  supplyChannelId: body.supplyChannelId || null,
+  reviewResumeId: body.reviewResumeId || null,
 });
+
+router.post("/packages/:id/send", async (req, res) => {
+  try {
+    const result = await sendApprovedPackage({ user: req.autoApplyUser, packageId: req.params.id,
+      review: req.body, draftInput: req.body });
+    res.status(201).json({ ok: true, ...result, message: "تم التقديم ✓" });
+  } catch (error) { respondSendError(res, error); }
+});
+
+// Queue an approved application for the next good send time.
+router.post("/packages/:id/schedule", async (req, res) => {
+  try {
+    const user = req.autoApplyUser;
+    const { item } = await prepareApprovedSend({ user, packageId: req.params.id, review: req.body });
+    const existing = await ScheduledSend.findOne({ userId: user._id, packageId: item._id,
+      status: { $in: ["scheduled", "sending"] } }).lean();
+    if (existing) return res.json({ scheduled: serializeSchedule(existing) });
+    const balance = await studentBalance(user._id);
+    if (balance.remaining <= 0) throw sendError("AUTO_APPLY_NO_CREDITS", 402);
+
+    const config = scheduleConfig();
+    const now = new Date();
+        const [mySends, myHolds, companyRows] = await Promise.all([
+      AutoApplySend.find({ userId: user._id, isTest: false, status: { $in: ["accepted", "pending"] } })
+        .select("packageId acceptedAt createdAt").lean(),
+      ScheduledSend.find({ userId: user._id, status: { $in: ["scheduled", "sending", "sent"] } })
+        .select("companyKey scheduledFor sentAt status").lean(),
+      item.companyKey ? ScheduledSend.find({ companyKey: item.companyKey, status: { $in: ["scheduled", "sending", "sent"] },
+        scheduledFor: { $gte: new Date(now.getTime() - 7 * 86400000) } }).select("scheduledFor").lean() : [],
+    ]);
+    const sentPackages = await Package.find({ _id: { $in: mySends.map((row) => row.packageId) } }).select("companyKey").lean();
+    const companyOf = new Map(sentPackages.map((row) => [String(row._id), row.companyKey]));
+    // Sent, in flight, or already queued for this company all count as "applied".
+    const previousSends = [
+      ...mySends.map((row) => ({ companyKey: companyOf.get(String(row.packageId)), at: row.acceptedAt || row.createdAt })),
+      ...myHolds.map((row) => ({ companyKey: row.companyKey, at: row.status === "sent" ? row.sentAt || row.scheduledFor : now })),
+    ];
+    if (companyAlreadyApplied({ previousSends, companyKey: item.companyKey, now, config })) {
+      throw sendError("AUTO_APPLY_COMPANY_ALREADY_APPLIED");
+    }
+
+    const scheduledFor = nextSendSlot({ now, config,
+      studentTimes: [...mySends.map((row) => row.acceptedAt || row.createdAt),
+        ...myHolds.filter((row) => row.status !== "sent").map((row) => row.scheduledFor)],
+      companyWeekCount: (weekKey) => companyRows.filter((row) => riyadhWeekKey(row.scheduledFor) === weekKey).length });
+    if (!scheduledFor) throw sendError("AUTO_APPLY_NO_SEND_SLOT");
+
+    const draft = applicationDraft(req.body);
+    const scheduled = await ScheduledSend.create({ userId: user._id, packageId: item._id, channelId: item.channelId,
+      companyKey: item.companyKey || "", review: reviewFrom(req.body), subject: draft.subject, body: draft.body,
+      scheduledFor, status: "scheduled" });
+    res.status(201).json({ scheduled: serializeSchedule(scheduled) });
+  } catch (error) { respondSendError(res, error); }
+});
+
+router.delete("/packages/:id/schedule", async (req, res) => {
+  try {
+    if (!validId(req.params.id)) return res.sendStatus(404);
+    const row = await ScheduledSend.findOneAndUpdate(
+      { userId: req.autoApplyUser._id, packageId: req.params.id, status: "scheduled" },
+      { $set: { status: "cancelled" } }, { new: true });
+    if (!row) return res.status(409).json({ error: "ما فيه إرسال مجدول يمكن إلغاؤه." });
+    res.json({ cancelled: true });
+  } catch (error) { safeError(res, error); }
+});
+
+function serializeSchedule(row) {
+  return { packageId: String(row.packageId), scheduledFor: row.scheduledFor, status: row.status,
+    label: formatRiyadh(row.scheduledFor), lastErrorCode: row.lastErrorCode || "" };
+}
 
 router.post("/packages/:id/feedback", async (req, res) => {
   try {
@@ -397,3 +527,6 @@ router.post("/packages/:id/feedback", async (req, res) => {
 });
 
 module.exports = router;
+module.exports.sendApprovedPackage = sendApprovedPackage;
+module.exports.serializeSchedule = serializeSchedule;
+module.exports.SEND_ERROR_MESSAGES = SEND_ERROR_MESSAGES;

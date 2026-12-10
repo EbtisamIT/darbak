@@ -130,3 +130,23 @@
   .aa-btn, .aa-mode, .aa-demo-card, .aa-demo-progress span { transition: none; }
 }
 .my-applications-page > .aa-promo-banner { width: min(980px, 100%); margin: 0 auto 18px; }
+
+/* Pricing */
+.aa-pricing { margin-top: 80px; }
+.aa-pricing-note, .aa-pricing-soon { max-width: 720px; margin: -8px 0 20px; color: var(--app-text-soft); font-size: 15px; line-height: 1.8; }
+.aa-pricing-soon { margin: 16px 0 0; color: var(--app-muted); font-size: 14px; }
+.aa-plans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.aa-plan { display: grid; align-content: start; gap: 12px; padding: 22px; border: 1px solid var(--app-border); border-radius: 16px; background: var(--app-surface); }
+.aa-plan.is-featured { border-color: var(--app-brand-border); box-shadow: 0 18px 46px var(--app-brand-soft); }
+.aa-plan-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.aa-plan-head h3 { margin: 0; font-size: 18px; }
+.aa-plan-head em { padding: 2px 10px; border-radius: 999px; background: var(--app-brand); color: #061212; font-size: 12px; font-style: normal; font-weight: 900; }
+.aa-plan-price { margin: 0; color: var(--app-text-soft); }
+.aa-plan-price strong { color: var(--app-text); font-size: 40px; line-height: 1; }
+.aa-plan-price span { color: var(--app-muted); font-size: 14px; }
+.aa-plan ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; color: var(--app-text-soft); font-size: 14px; }
+.aa-plan li::before { content: "✓"; margin-inline-end: 8px; color: var(--app-brand); font-weight: 900; }
+.aa-plan small { color: var(--app-brand); font-size: 13px; font-weight: 800; }
+.aa-plan .aa-btn { width: 100%; }
+@media (max-width: 900px) { .aa-plans { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .aa-pricing { margin-top: 56px; } }

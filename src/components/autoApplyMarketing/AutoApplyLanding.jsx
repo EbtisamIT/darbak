@@ -8,6 +8,7 @@ import { getStoredAccessIdentity } from "../../utils/premiumAccess";
 import { getStoredJourneyPreferences } from "../../utils/studentJourneyPreferences";
 import { trackEvent } from "../../utils/analytics";
 import { trackOncePerSession } from "./autoApplyMarketing";
+import AutoApplyPricing from "./AutoApplyPricing";
 import "./AutoApplyMarketing.css";
 
 const PLACEMENTS = ["navbar", "homepage", "where_to_train", "opportunity", "my_applications"];
@@ -143,6 +144,8 @@ export default function AutoApplyLanding() {
         <li><FiClock aria-hidden="true" /><div><strong>في الوقت الأنسب</strong><span>نرسل صباح أيام الدوام ونوزّع طلباتك على أيام.</span></div></li>
       </ul>
     </section>
+
+    <AutoApplyPricing />
 
     <section className="aa-offer" id="aa-early-access" ref={formRef} aria-labelledby="aa-offer-title">
       <div className="aa-offer-copy">
