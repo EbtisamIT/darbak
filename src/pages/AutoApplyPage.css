@@ -57,3 +57,10 @@
 .auto-apply-test-success span, .auto-apply-test-success time { display: block; margin-top: 6px; }
 @media (max-width: 820px) { .auto-apply-layout { grid-template-columns: 1fr; } .auto-apply-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 430px) { .auto-apply-page { padding: 15px 10px 55px; } .auto-apply-hero, .auto-apply-panel { padding: 16px; border-radius: 14px; } .auto-apply-form-grid { grid-template-columns: 1fr; } .auto-apply-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .auto-apply-email-connected { align-items: stretch; flex-direction: column; } .auto-apply-email-connected button { width: 100%; } .auto-apply-review-details > div { grid-template-columns: 1fr; gap: 3px; } }
+.auto-apply-credits { display: grid; gap: 2px; margin: 10px 0; padding: 12px 14px; border: 1px solid var(--app-brand-border); border-radius: 12px; background: var(--app-brand-soft); }
+.auto-apply-credits span { color: var(--app-muted); font-size: 13px; }
+.auto-apply-schedule-list { display: grid; gap: 8px; margin: 10px 0; }
+.auto-apply-schedule-list h3 { margin: 0; font-size: 15px; }
+.auto-apply-schedule-list > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid var(--app-border); border-radius: 12px; }
+.auto-apply-schedule-list time { color: var(--app-muted); font-size: 13px; }
+.auto-apply-scheduled-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; color: var(--app-brand); font-weight: 700; }

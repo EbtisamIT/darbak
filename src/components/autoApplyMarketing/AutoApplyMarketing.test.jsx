@@ -6,7 +6,7 @@ import AutoApplyPromo from "./AutoApplyPromo";
 import AutoApplyLanding from "./AutoApplyLanding";
 import { trackEvent } from "../../utils/analytics";
 
-jest.mock("axios", () => ({ post: jest.fn() }));
+jest.mock("axios", () => ({ post: jest.fn(), get: jest.fn() }));
 jest.mock("../../utils/analytics", () => ({ trackEvent: jest.fn() }));
 
 let mockIdentity = {};
@@ -21,6 +21,8 @@ beforeEach(() => {
   window.sessionStorage.clear();
   trackEvent.mockClear();
   axios.post.mockReset();
+  axios.get.mockReset();
+  axios.get.mockRejectedValue(new Error("offline"));
   mockIdentity = {};
 });
 
@@ -113,4 +115,24 @@ test("signed-in students get their email prefilled and send their login headers"
   fireEvent.click(screen.getByRole("button", { name: "اطلب الوصول المبكر" }));
   await waitFor(() => expect(axios.post).toHaveBeenCalled());
   expect(axios.post.mock.calls[0][2]).toEqual({ headers: { "x-darbak-contact": "me@example.com", "x-darbak-access-code": "123456" } });
+});
+
+test("landing shows the plans with honest wording and early access while payments are closed", async () => {
+  renderAt(<AutoApplyLanding />);
+  expect(screen.getByRole("heading", { name: "ادفع على التقديمات اللي تنرسل فعلًا" })).toBeInTheDocument();
+  ["19", "29", "69"].forEach((price) => expect(screen.getByText(price)).toBeInTheDocument());
+  expect(screen.getByText("90 تقديم يُرسل من بريدك")).toBeInTheDocument();
+  expect(screen.getAllByRole("link", { name: "احجز مكانك" })).toHaveLength(3);
+  expect(screen.queryByRole("button", { name: "اشترك" })).not.toBeInTheDocument();
+  expect(screen.getByText(/الاشتراك يفتح مع إطلاق الإرسال/)).toBeInTheDocument();
+});
+
+test("pricing uses the server catalog and opens checkout when payments are enabled", async () => {
+  const AutoApplyPricing = require("./AutoApplyPricing").default;
+  const onChoose = jest.fn();
+  renderAt(<AutoApplyPricing onChoose={onChoose} billing={{ paymentsEnabled: true, trial: { sends: 3 },
+    plans: [{ id: "season", label: "الموسم", priceSar: 69, sends: 90, durationDays: 90, badge: "الأوفر" }] }} />);
+  fireEvent.click(screen.getByRole("button", { name: "اشترك" }));
+  expect(onChoose).toHaveBeenCalledWith("season");
+  expect(screen.getByText("لـ 3 أشهر")).toBeInTheDocument();
 });

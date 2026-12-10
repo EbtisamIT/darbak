@@ -8,6 +8,7 @@ import { cityOptions, specializationOptions } from "../data/trainingOptions";
 import { getStoredAccessIdentity } from "../utils/premiumAccess";
 import "./AutoApplyPage.css";
 import AutoApplyLanding from "../components/autoApplyMarketing/AutoApplyLanding";
+import AutoApplyPricing from "../components/autoApplyMarketing/AutoApplyPricing";
 
 const blank = { educationLevel: "", major: "", customMajor: "", preferredFields: [], customField: "",
   preferredCities: [], allowRemote: false, trainingTypes: [], trainingStartDate: "", trainingDuration: "",
@@ -80,6 +81,10 @@ export default function AutoApplyPage() {
   const [emailIdentity, setEmailIdentity] = useState(disconnectedEmail);
   const [testSendResult, setTestSendResult] = useState(null);
   const [pilot, setPilot] = useState(disabledPilot);
+  const [credits, setCredits] = useState(null);
+  const [schedules, setSchedules] = useState([]);
+  const [billing, setBilling] = useState(null);
+  const [checkoutPlan, setCheckoutPlan] = useState("");
   const [feedbackReason, setFeedbackReason] = useState("");
   const [selectedDestination, setSelectedDestination] = useState(null);
   const [selectedPackage, setSelectedPackage] = useState(null);
@@ -106,6 +111,9 @@ export default function AutoApplyPage() {
       setRewardResumeAvailable(resume.data.rewardResumeAvailable);
       setEmailIdentity(state.data.emailIdentity || disconnectedEmail);
       setPilot(state.data.pilot || disabledPilot);
+      setCredits(state.data.credits || null);
+      setSchedules(state.data.schedules || []);
+      setBilling(state.data.billing || null);
     } catch (error) {
       if (error.response?.status === 404) setAccessDenied(true);
       else setMessage("تعذر تحميل التقديم التلقائي حاليًا.");
@@ -113,6 +121,17 @@ export default function AutoApplyPage() {
     finally { setLoading(false); }
   }, [authenticated, headers]);
   useEffect(() => { load(); }, [load]);
+  // Back from Moyasar: the server re-reads the invoice before activating anything.
+  useEffect(() => {
+    const purchaseId = new URLSearchParams(window.location.search).get("purchase");
+    if (!purchaseId || !authenticated) return;
+    axios.post(`${API_BASE_URL}/api/billing/auto-apply/confirm`, { purchaseId }, { headers })
+      .then(({ data }) => {
+        setMessage(data.status === "paid" ? "تم تفعيل باقتك ✓" : "ما تأكد الدفع بعد. إذا دفعت، حدّث الصفحة بعد دقيقة.");
+        load();
+      })
+      .catch(() => setMessage("تعذر التحقق من الدفع حاليًا."));
+  }, [authenticated, headers, load]);
   const update = (fields) => setProfile((current) => ({ ...current, ...fields }));
   const run = async (action, success) => {
     setBusy(true); setMessage("");
@@ -202,6 +221,24 @@ export default function AutoApplyPage() {
     await axios.post(`${API_BASE_URL}/api/auto-apply/pilot/confirm-real-send`,
       { confirm: "REVIEWED_REAL_COMPANY_SEND" }, { headers });
   }, "تم تأكيد تنبيه الإرسال الحقيقي.");
+  const scheduleFor = (packageId) => schedules.find((item) => item.packageId === String(packageId) && ["scheduled", "sending"].includes(item.status));
+  const schedulePackage = () => run(async () => {
+    await axios.post(`${API_BASE_URL}/api/auto-apply/packages/${selectedPackage._id}/schedule`,
+      { ...editor, ...reviewVersion(selectedPackage) }, { headers });
+  }, "تمت جدولة الإرسال في أفضل وقت ✓");
+  const cancelSchedule = (packageId) => run(async () => {
+    await axios.delete(`${API_BASE_URL}/api/auto-apply/packages/${packageId}/schedule`, { headers });
+  }, "ألغينا الجدولة ورجع لك رصيدها.");
+  const choosePlan = async (planId) => {
+    setCheckoutPlan(planId); setMessage("");
+    try {
+      const { data } = await axios.post(`${API_BASE_URL}/api/billing/auto-apply/checkout`, { planId }, { headers });
+      window.location.assign(data.checkoutUrl);
+    } catch (error) {
+      setMessage(error.response?.data?.error || "تعذر فتح صفحة الدفع حاليًا.");
+      setCheckoutPlan("");
+    }
+  };
   const sendPackageReal = async () => {
     setBusy(true); setMessage(""); setTestSendResult(null);
     try {
@@ -293,6 +330,17 @@ export default function AutoApplyPage() {
         ["تم التقديم", packageCount("sent")], ["تحتاج خطوة منك", packageCount("needs_action")], ["تم تخطيها", packageCount("skipped")]].map(([label, count]) =>
           <div key={label}><strong>{count}</strong><span>{label}</span></div>)}</div>
       <p className="auto-apply-status">Auto Apply {profile.paused || !pilot.realSendEnabled ? "متوقف" : "Pilot يعمل بالمراجعة أولًا"}</p>
+      {credits && <div className="auto-apply-credits" role="status">
+        <strong>رصيدك: {credits.remaining} من {credits.limit} تقديم</strong>
+        <span>{credits.source === "plan" ? `باقة ${credits.label}${credits.periodEnd ? ` حتى ${new Date(credits.periodEnd).toLocaleDateString("ar-SA-u-nu-latn")}` : ""}` : "التجربة المجانية"} · ما ينحسب إلا التقديم اللي انرسل فعلًا</span>
+      </div>}
+      {schedules.length > 0 && <div className="auto-apply-schedule-list"><h3>الإرسال المجدول</h3>
+        {schedules.map((item) => <div key={item.packageId}>
+          <span>{packages.find((pkg) => String(pkg._id) === item.packageId)?.company || "جهة تدريب"}</span>
+          <time>{item.status === "failed" ? "تعذر الإرسال" : item.label}</time>
+          {item.status === "scheduled" && <button type="button" className="secondary" disabled={busy} onClick={() => cancelSchedule(item.packageId)}>إلغاء</button>}
+        </div>)}
+      </div>}
       <div className="auto-apply-package-list">{packages.map((item) => <article key={item._id}>
         <div><h3>{item.company || matches.find((match) => match.targetKey === item.targetKey)?.company || "جهة تدريب"}</h3>
           <span>{statusText[item.status] || item.status}</span></div>
@@ -303,6 +351,8 @@ export default function AutoApplyPage() {
         {item.companyId && item.status !== "skipped" && <button className="secondary" disabled={busy} onClick={() => act(item, "exclude")}>استبعاد الجهة</button>}
       </article>)}{packages.length === 0 && <p>احفظي الملف والسيرة ثم جهزي الطلبات لرؤية المسودات هنا.</p>}</div>
     </section>
+    {billing?.paymentsEnabled &&
+      <AutoApplyPricing billing={billing} onChoose={choosePlan} busyPlanId={checkoutPlan} />}
     {selectedDestination && <div className="auto-apply-overlay" onClick={() => setSelectedDestination(null)}>
       <section className="auto-apply-review" role="dialog" aria-modal="true" aria-label="راجع التقديم" onClick={(event) => event.stopPropagation()}>
         <button className="secondary" onClick={() => setSelectedDestination(null)}>إغلاق</button>
@@ -345,8 +395,13 @@ export default function AutoApplyPage() {
       <div className="auto-apply-actions"><button disabled={busy} onClick={() => act(selectedPackage, "edit", editor)}>حفظ التعديل</button>
         {selectedPackage.status !== "approved" && selectedPackage.status !== "sent" && <button disabled={busy || selectedPackage.eligibility !== "eligible" || selectedPackage.status === "needs_action"}
           onClick={() => act(selectedPackage, "approve", editor)}>اعتماد الرسالة</button>}
-        {selectedPackage.status === "approved" && <button disabled={busy || !pilot.realSendEnabled || !pilot.firstSendConfirmed || Boolean(testSendResult)}
-          onClick={sendPackageReal}>إرسال التقديم</button>}
+        {selectedPackage.status === "approved" && !scheduleFor(selectedPackage._id) && <>
+          <button disabled={busy || !pilot.realSendEnabled || !pilot.firstSendConfirmed || Boolean(testSendResult) || credits?.remaining === 0}
+            onClick={schedulePackage}>جدولة الإرسال في أفضل وقت</button>
+          <button className="secondary" disabled={busy || !pilot.realSendEnabled || !pilot.firstSendConfirmed || Boolean(testSendResult) || credits?.remaining === 0}
+            onClick={sendPackageReal}>أرسل الآن</button></>}
+        {scheduleFor(selectedPackage._id) && <p className="auto-apply-scheduled-note">مجدول: {scheduleFor(selectedPackage._id).label} (بتوقيت الرياض)
+          <button type="button" className="secondary" disabled={busy} onClick={() => cancelSchedule(selectedPackage._id)}>إلغاء الجدولة</button></p>}
         <button className="secondary" disabled={busy} onClick={() => act(selectedPackage, "skip")}>تخطي</button></div>
     </section></div>}
   </main>;

@@ -48,7 +48,7 @@ test("requires an approved review and explicitly sends the real pilot applicatio
   fireEvent.click(await screen.findByRole("button", { name: "مراجعة الرسالة" }));
   expect(screen.getByText("training@company.example")).toBeInTheDocument();
   expect(screen.getByText("student-cv.pdf")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "إرسال التقديم" }));
+  fireEvent.click(screen.getByRole("button", { name: "أرسل الآن" }));
   await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringContaining("/packages/package-1/send"),
     { subject: "طلب تدريب تعاوني", body: "رسالة خاصة للجهة" }, expect.any(Object)));
   expect(await screen.findByText("تم التقديم ✓")).toBeInTheDocument();
@@ -138,4 +138,56 @@ test("a signed-in student outside the pilot sees the public page only, with no G
   expect(screen.getByRole("button", { name: "اطلب الوصول المبكر" })).toBeInTheDocument();
   expect(screen.queryByText(/ربط Gmail/)).not.toBeInTheDocument();
   expect(screen.queryByText(/إرسال الطلب/)).not.toBeInTheDocument();
+});
+
+test("schedules an approved application for the best send time, shows credits, and can cancel", async () => {
+  const approvedPackage = { ...packageItem, status: "approved" };
+  let scheduled = false;
+  axios.get.mockImplementation((url) => {
+    if (url.endsWith("/me")) return Promise.resolve({ data: { profile, packages: [approvedPackage],
+      fields: { "نظم المعلومات": ["تحليل البيانات"] },
+      emailIdentity: { provider: "gmail", connectionStatus: "connected", emailAddress: "student@gmail.com" },
+      pilot: { enabled: true, realSendEnabled: true, firstSendConfirmed: true, limits: { total: 5, daily: 5 } },
+      credits: { source: "trial", label: "التجربة المجانية", limit: 3, used: scheduled ? 1 : 0, remaining: scheduled ? 2 : 3 },
+      schedules: scheduled ? [{ packageId: "package-1", status: "scheduled", label: "الأحد 13 ديسمبر 9:12 ص", scheduledFor: "2026-12-13T06:12:00Z" }] : [],
+      billing: { paymentsEnabled: false, trial: { sends: 3 }, plans: [] } } });
+    if (url.endsWith("/matches")) return Promise.resolve({ data: { matches: [match] } });
+    if (url.endsWith("/existing-resume")) return Promise.resolve({ data: { rewardResumeAvailable: false } });
+    return Promise.reject(new Error("Unexpected API request"));
+  });
+  axios.post.mockImplementation((url) => {
+    if (url.includes("/schedule")) { scheduled = true; return Promise.resolve({ data: { scheduled: {} } }); }
+    return Promise.resolve({ data: {} });
+  });
+  axios.delete.mockImplementation(() => { scheduled = false; return Promise.resolve({ data: { cancelled: true } }); });
+  render(<AutoApplyPage />);
+  expect(await screen.findByText("رصيدك: 3 من 3 تقديم")).toBeInTheDocument();
+  // Plans stay hidden while payments are closed.
+  expect(screen.queryByText("ادفع على التقديمات اللي تنرسل فعلًا")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "مراجعة الرسالة" }));
+  fireEvent.click(screen.getByRole("button", { name: "جدولة الإرسال في أفضل وقت" }));
+  await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringContaining("/packages/package-1/schedule"),
+    { subject: "طلب تدريب تعاوني", body: "رسالة خاصة للجهة" }, expect.any(Object)));
+  expect(await screen.findByText("رصيدك: 2 من 3 تقديم")).toBeInTheDocument();
+  expect(screen.getAllByText(/الأحد 13 ديسمبر 9:12 ص/).length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("button", { name: "إلغاء الجدولة" }));
+  await waitFor(() => expect(axios.delete).toHaveBeenCalledWith(expect.stringContaining("/packages/package-1/schedule"), expect.any(Object)));
+  expect(await screen.findByText("رصيدك: 3 من 3 تقديم")).toBeInTheDocument();
+});
+
+test("out of credits blocks scheduling and sending", async () => {
+  const approvedPackage = { ...packageItem, status: "approved" };
+  axios.get.mockImplementation((url) => {
+    if (url.endsWith("/me")) return Promise.resolve({ data: { profile, packages: [approvedPackage], fields: {},
+      emailIdentity: { provider: "gmail", connectionStatus: "connected", emailAddress: "student@gmail.com" },
+      pilot: { enabled: true, realSendEnabled: true, firstSendConfirmed: true, limits: { total: 5, daily: 5 } },
+      credits: { source: "trial", label: "التجربة المجانية", limit: 3, used: 3, remaining: 0 }, schedules: [] } });
+    if (url.endsWith("/matches")) return Promise.resolve({ data: { matches: [] } });
+    if (url.endsWith("/existing-resume")) return Promise.resolve({ data: { rewardResumeAvailable: false } });
+    return Promise.reject(new Error("Unexpected API request"));
+  });
+  render(<AutoApplyPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "مراجعة الرسالة" }));
+  expect(screen.getByRole("button", { name: "جدولة الإرسال في أفضل وقت" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "أرسل الآن" })).toBeDisabled();
 });

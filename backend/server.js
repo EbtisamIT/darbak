@@ -7831,6 +7831,39 @@ app.use("/api/early-access/auto-apply", autoApplyEarlyAccessRoutes.createPublicE
 }));
 app.use("/api/admin/auto-apply-early-access", requireAdmin, autoApplyEarlyAccessRoutes.createAdminEarlyAccessRouter());
 
+// «سلّمها لدربك» plans. Separate from Darbak+ subscriptions; checkout stays
+// closed unless AUTO_APPLY_PAYMENTS_ENABLED=true.
+const resolveAutoApplyAccount = (req) => findRewardAccount({
+  rawContact: req.get("x-darbak-contact"), rawCode: req.get("x-darbak-access-code"),
+  User, normalizeContact: normalizeSubscriberContact, normalizeCode: normalizeAccessCode,
+  validContact: isValidSubscriberContact, validCode: isValidAccessCode,
+  hashCode: hashAccessCode,
+});
+app.use("/api/billing/auto-apply", require("./services/autoApplyBillingRoutes").createAutoApplyBillingRouter({
+  resolveAccount: resolveAutoApplyAccount,
+  createInvoice: createMoyasarInvoice,
+  getInvoice: getMoyasarInvoice,
+  callbackUrlFor: (req) => `${getPublicApiUrl(req)}/api/billing/auto-apply/moyasar/callback`,
+  returnUrlFor: () => `${getFrontendUrl()}/auto-apply`,
+}));
+
+// Sends scheduled applications when their slot arrives. Idle unless
+// AUTO_APPLY_REAL_SEND_ENABLED=true; AUTO_APPLY_SCHEDULER_ENABLED=false turns it off.
+const autoApplyScheduler = process.env.AUTO_APPLY_SCHEDULER_ENABLED === "false" ? null
+  : require("./services/autoApplyScheduler").startAutoApplyScheduler({
+    ScheduledSend: require("./models/AutoApplyScheduledSend"),
+    User,
+    sendApprovedPackage: require("./services/autoApplyV1Routes").sendApprovedPackage,
+  });
+const AUTO_APPLY_CRON_SECRET = process.env.AUTO_APPLY_CRON_SECRET || "";
+// Optional external pinger, since the free instance sleeps between visits.
+app.post("/api/cron/auto-apply-sends", async (req, res) => {
+  if (!AUTO_APPLY_CRON_SECRET || req.get("x-cron-secret") !== AUTO_APPLY_CRON_SECRET) return res.sendStatus(404);
+  if (!autoApplyScheduler) return res.json({ skipped: "scheduler_disabled" });
+  await autoApplyScheduler.tick();
+  res.json({ ok: true });
+});
+
 app.get("/api/rewards/resume/me", requireExperienceRewardUser, async (req, res) => {
   try {
     const reward = await findOwnedReward({ userId: req.experienceRewardUser._id, Reward: ExperienceResumeReward });
