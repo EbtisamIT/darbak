@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import axios from "axios";
 import API_BASE_URL from "../../config/api";
+import { getStoredAccessIdentity } from "../../utils/premiumAccess";
 
 export default function AutoApplyPilotMonitor({ password }) {
   const [data, setData] = useState(null);
@@ -10,13 +11,31 @@ export default function AutoApplyPilotMonitor({ password }) {
   const [lookupEmail, setLookupEmail] = useState("");
   const [accounts, setAccounts] = useState(null);
   const [lookingUp, setLookingUp] = useState(false);
+  const [sessionAccount, setSessionAccount] = useState("");
+  const [sessionMessage, setSessionMessage] = useState("");
   const resolveAccount = async (event) => {
     event.preventDefault();
-    setLookingUp(true); setError(""); setAccounts(null);
+    setLookingUp(true); setError(""); setAccounts(null); setSessionAccount(""); setSessionMessage("");
     try {
       const { data: result } = await axios.post(`${API_BASE_URL}/api/admin/auto-apply/pilot-monitor/resolve-account`,
         { email: lookupEmail }, { headers: { "x-admin-password": password } });
       setAccounts(result.accounts);
+      if (result.accounts.length < 2) return;
+      const identity = getStoredAccessIdentity();
+      const contact = identity.contact || identity.email || "";
+      if (contact.toLowerCase() !== lookupEmail.trim().toLowerCase() || !identity.accessCode) {
+        setSessionMessage("سجّلي دخولك إلى حساب دربك المطلوب على هذا المتصفح ثم أعيدي التحديد.");
+        return;
+      }
+      try {
+        const { data: session } = await axios.post(`${API_BASE_URL}/api/admin/auto-apply/pilot-monitor/resolve-session`,
+          { email: lookupEmail }, { headers: {
+            "x-admin-password": password, "x-darbak-contact": contact, "x-darbak-access-code": identity.accessCode,
+          } });
+        if (result.accounts.some((account) => account.id === session.id)) setSessionAccount(session.id);
+      } catch {
+        setSessionMessage("تعذر تأكيد جلسة الحساب. أعيدي تسجيل الدخول ثم التحديد.");
+      }
     } catch (requestError) {
       setError(requestError.response?.data?.error || "تعذر تحديد الحساب.");
     } finally {
@@ -63,8 +82,9 @@ export default function AutoApplyPilotMonitor({ password }) {
           <label>بريد حساب دربك<input type="email" required value={lookupEmail} onChange={(event) => setLookupEmail(event.target.value)} /></label>
           <button type="submit" disabled={lookingUp}>تحديد الحساب التجريبي</button>
         </form>}
+        {sessionMessage && <p>{sessionMessage}</p>}
         {accounts && (accounts.length ? <ul>{accounts.map((account) => <li key={account.id}>
-          <bdi>{account.id}</bdi> · {account.hasPreferences ? "تفضيلات محفوظة" : "تفضيلات غير محفوظة"}
+          {account.id === sessionAccount && <strong>حساب الجلسة الحالية · </strong>}<bdi>{account.id}</bdi> · {account.hasPreferences ? "تفضيلات محفوظة" : "تفضيلات غير محفوظة"}
           {" · "}Gmail: <bdi>{account.gmail || "غير متصل"}</bdi>
         </li>)}</ul> : <p>لم نجد حساب دخول مطابقًا.</p>)}
         <p>الحد: {data.limits.total} إجماليًا · {data.limits.daily} يوميًا لكل مستخدم</p>
