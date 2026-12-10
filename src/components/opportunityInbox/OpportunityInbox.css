@@ -79,3 +79,14 @@
 .oi-email-network .oi-detail input:not([type="checkbox"]), .oi-email-network .oi-detail select, .oi-email-network .oi-detail textarea { width: 100%; min-width: 0; box-sizing: border-box; }
 .oi-pilot-monitor { margin-block: 16px; padding-block: 16px; border-block: 1px solid #35433f; }
 .oi-pilot-monitor > div { margin-top: 14px; }
+.oi-early-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.oi-early-stats div { display: grid; gap: 2px; padding: 12px; border: 1px solid #35433f; border-radius: 12px; }
+.oi-early-stats strong { font-size: 24px; }
+.oi-early-stats span, .oi-early-top { font-size: 13px; opacity: .8; }
+.oi-early-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
+.oi-early-filters button { min-height: 36px; padding: 0 12px; border: 1px solid #35433f; border-radius: 999px; background: transparent; color: inherit; cursor: pointer; }
+.oi-early-filters button.is-active { border-color: var(--app-brand, #7ddbcd); color: var(--app-brand, #7ddbcd); }
+.oi-early-actions { display: flex; gap: 6px; align-items: center; }
+.oi-early-report { white-space: normal; font-size: 13px; line-height: 1.8; }
+.oi-early-report p { margin: 4px 0; }
+.oi-copy { display: inline-block; margin-inline-start: 6px; padding: 2px 6px; border-radius: 6px; background: rgba(125, 219, 205, .12); user-select: all; }

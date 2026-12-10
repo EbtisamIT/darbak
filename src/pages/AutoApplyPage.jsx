@@ -5,8 +5,9 @@ import API_BASE_URL from "../config/api";
 import ResumePdfDocument from "../features/resume/ResumePdfDocument";
 import { normalizeResume } from "../features/resume/resumeDefaults";
 import { cityOptions, specializationOptions } from "../data/trainingOptions";
-import { ACCOUNT_MODAL_EVENT, getStoredAccessIdentity } from "../utils/premiumAccess";
+import { getStoredAccessIdentity } from "../utils/premiumAccess";
 import "./AutoApplyPage.css";
+import AutoApplyLanding from "../components/autoApplyMarketing/AutoApplyLanding";
 
 const blank = { educationLevel: "", major: "", customMajor: "", preferredFields: [], customField: "",
   preferredCities: [], allowRemote: false, trainingTypes: [], trainingStartDate: "", trainingDuration: "",
@@ -218,14 +219,10 @@ export default function AutoApplyPage() {
       { positive, reason: positive ? "" : feedbackReason }, { headers });
   }, "شكرًا، حفظنا تقييمك للمطابقة.");
 
-  if (!authenticated) return <main className="auto-apply-page" dir="rtl"><section className="auto-apply-panel">
-    <h1>التقديم التلقائي بدربك</h1><p>سجّل دخولك أولًا لحفظ اختياراتك ومراجعة طلباتك التجريبية.</p>
-    <button onClick={() => window.dispatchEvent(new Event(ACCOUNT_MODAL_EVENT))}>تسجيل الدخول</button>
-  </section></main>;
+  // Public launch: anyone outside the pilot sees the marketing page and early
+  // access form only. Gmail linking and sending stay behind the pilot gate.
+  if (!authenticated || accessDenied) return <AutoApplyLanding />;
   if (loading) return <main className="auto-apply-page" dir="rtl"><p>جارِ التحميل…</p></main>;
-  if (accessDenied) return <main className="auto-apply-page" dir="rtl"><section className="auto-apply-panel">
-    <h1>التقديم التلقائي</h1><p>هذه التجربة متاحة حاليًا للمجموعة التجريبية فقط.</p>
-  </section></main>;
   const possibleFields = [...new Set([...(fieldOptions[profile.major] || []), ...(fieldOptions[profile.customMajor] || []), "أخرى"])];
   const packageCount = (status) => packages.filter((item) => item.status === status).length;
   return <main className="auto-apply-page" dir="rtl">
