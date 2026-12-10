@@ -75,7 +75,9 @@ router.get("/me", async (req, res) => {
       [status, safePackages.filter((item) => item.status === status).length]));
     const testMode = { enabled: false, recipient: "" };
     const limits = pilotLimits();
-    res.json({ profile, packages: safePackages, counts, dryRun: dryRun(), fields: FIELD_OPTIONS,
+    const prefills = profile ? null : { major: req.autoApplyUser.preferredMajor || "",
+      preferredCities: [req.autoApplyUser.preferredCity].filter(Boolean) };
+    res.json({ profile, prefills, packages: safePackages, counts, dryRun: dryRun(), fields: FIELD_OPTIONS,
       otherFields: COMMON_FIELDS, emailIdentity: safeAccount(emailAccount), testMode,
       pilot: { enabled: true, realSendEnabled: process.env.AUTO_APPLY_REAL_SEND_ENABLED === "true",
         firstSendConfirmed: Boolean(profile?.realSendConsentAt), limits } });

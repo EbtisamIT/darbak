@@ -4,6 +4,11 @@ const Send = require("../models/AutoApplySend");
 const Feedback = require("../models/AutoApplyMatchFeedback");
 const Tracker = require("../models/ApplicationTracker");
 const Channel = require("../models/AutoApplyEmailChannel");
+const mongoose = require("mongoose");
+const User = require("../models/User");
+const Profile = require("../models/AutoApplyProfile");
+const ConnectedEmailAccount = require("../models/ConnectedEmailAccount");
+const { discoverSupply } = require("./autoApplySupplyRecommendations");
 const { pilotUserIds, pilotLimits } = require("./autoApplyPilot");
 
 const router = express.Router();
@@ -70,6 +75,34 @@ router.get("/", async (_req, res) => {
   } catch (error) {
     console.error("Auto Apply pilot monitor failed:", error.message);
     res.status(500).json({ error: "تعذر تحميل متابعة Pilot حاليًا." });
+  }
+});
+
+router.get("/:id/recommendations", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const userId = req.params.id;
+    if (!mongoose.isObjectIdOrHexString(userId) || !pilotUserIds().includes(userId)) return res.sendStatus(404);
+    const [student, profile, gmail] = await Promise.all([
+      User.findById(userId).select("contact").lean(),
+      Profile.findOne({ userId }).lean(),
+      ConnectedEmailAccount.findOne({ userId, provider: "gmail", status: "connected" }).select("emailAddress").lean(),
+    ]);
+    if (!student) return res.sendStatus(404);
+    const audit = { eligibleSupply: 0, alreadyApplied: 0, hiddenDuplicates: 0 };
+    const recommendations = await discoverSupply(student, profile || { excludedCompanyIds: [] }, audit);
+    const matches = profile ? recommendations : [];
+    const top = matches.filter((match) => match.eligibility === "eligible");
+    res.json({ ...audit, alreadyApplied: profile ? audit.alreadyApplied : 0, hiddenDuplicates: profile ? audit.hiddenDuplicates : 0,
+      hasPreferences: Boolean(profile), gmail: gmail?.emailAddress || "", total: matches.length, top: top.length,
+      needsReview: matches.filter((match) => match.eligibility === "needs_review").length,
+      additional: matches.filter((match) => match.eligibility === "not_eligible").length,
+      sample: top.slice(0, 10).map(({ company, title, cities, remote, matchedFields, channelType, reasons }) => ({
+        company, title, cities, remote, matchedFields, channelType, reasons,
+      })),
+    });
+  } catch {
+    res.status(500).json({ error: "تعذر تحميل معاينة توصيات الحساب التجريبي." });
   }
 });
 
