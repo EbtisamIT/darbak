@@ -7806,6 +7806,12 @@ app.use(
   require("./services/autoApplyPilot").requirePilotUser,
   require("./services/autoApplyV1Routes"),
 );
+app.post("/api/admin/auto-apply/pilot-monitor/resolve-session", requireAdmin, requireAutoApplyOAuthUser, (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const contact = normalizeSubscriberContact(req.body?.email);
+  if (!contact || req.autoApplyUser.contact !== contact) return res.sendStatus(404);
+  res.json({ id: String(req.autoApplyUser._id) });
+});
 app.use(
   "/api/admin/auto-apply/pilot-monitor",
   requireAdmin,
