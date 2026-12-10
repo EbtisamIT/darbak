@@ -7,6 +7,22 @@ export default function AutoApplyPilotMonitor({ password }) {
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
   const [recommendations, setRecommendations] = useState(null);
+  const [lookupEmail, setLookupEmail] = useState("");
+  const [accounts, setAccounts] = useState(null);
+  const [lookingUp, setLookingUp] = useState(false);
+  const resolveAccount = async (event) => {
+    event.preventDefault();
+    setLookingUp(true); setError(""); setAccounts(null);
+    try {
+      const { data: result } = await axios.post(`${API_BASE_URL}/api/admin/auto-apply/pilot-monitor/resolve-account`,
+        { email: lookupEmail }, { headers: { "x-admin-password": password } });
+      setAccounts(result.accounts);
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || "تعذر تحديد الحساب.");
+    } finally {
+      setLookingUp(false);
+    }
+  };
   const [loadingRecommendations, setLoadingRecommendations] = useState(false);
   const inspectRecommendations = async (userId) => {
     setLoadingRecommendations(true); setError(""); setRecommendations(null);
@@ -43,6 +59,14 @@ export default function AutoApplyPilotMonitor({ password }) {
       {!data && !error && <p>جارٍ تحميل المتابعة…</p>}
       {data && <>
         <p><strong>{data.allowlisted}/5</strong> مستخدمين · الإرسال الحقيقي: {data.enabled ? "مفعّل" : "متوقف"}</p>
+        {data.allowlisted === 0 && <form onSubmit={resolveAccount}>
+          <label>بريد حساب دربك<input type="email" required value={lookupEmail} onChange={(event) => setLookupEmail(event.target.value)} /></label>
+          <button type="submit" disabled={lookingUp}>تحديد الحساب التجريبي</button>
+        </form>}
+        {accounts && (accounts.length ? <ul>{accounts.map((account) => <li key={account.id}>
+          <bdi>{account.id}</bdi> · {account.hasPreferences ? "تفضيلات محفوظة" : "تفضيلات غير محفوظة"}
+          {" · "}Gmail: <bdi>{account.gmail || "غير متصل"}</bdi>
+        </li>)}</ul> : <p>لم نجد حساب دخول مطابقًا.</p>)}
         <p>الحد: {data.limits.total} إجماليًا · {data.limits.daily} يوميًا لكل مستخدم</p>
         <div className="oi-run-history"><table><thead><tr>
           <th>المستخدم</th><th>مطابق</th><th>راجع</th><th>أرسل</th><th>تخطى</th><th>مناسب/غير مناسب</th><th>ردود</th><th>مقابلات</th><th>قبول</th><th>فشل</th>
